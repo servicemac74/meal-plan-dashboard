@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Meal Plan Dashboard</title>
+<style>
+  :root{
+    --bg:#F3F0E8; --paper:#FFFFFF; --ink:#1F2421; --muted:#6B6657; --muted2:#8A8576;
+    --line:#E6E1D4; --accent:#2F6F62; --accent-ink:#FFFFFF;
+    --approved-bg:#E4F1EC; --approved-fg:#1F4D41;
+    --proposed-bg:#FBEEE1; --proposed-fg:#8A4A1D;
+    --needs-bg:#FBEAE6; --needs-fg:#8A3A28;
+    --warn:#C65D4B; --ok:#2F6F62; --am:#C98A2C;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding-bottom:40px;
+  }
+  header{
+    position:sticky; top:0; z-index:5; background:var(--paper);
+    border-bottom:1px solid var(--line); padding:16px 16px 12px;
+  }
+  .header-row{display:flex; align-items:flex-start; justify-content:space-between; gap:10px;}
+  .eyebrow{font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--accent);}
+  h1{margin:2px 0 2px; font-size:19px;}
+  .sub{color:var(--muted); font-size:12px;}
+  .gear-btn{
+    flex:none; border:1px solid var(--line); background:var(--paper); color:var(--muted);
+    border-radius:8px; padding:6px 10px; font-size:13px; cursor:pointer;
+  }
+  .sync{
+    display:inline-flex; align-items:center; gap:6px; font-size:11px;
+    color:var(--muted); margin-top:8px;
+  }
+  .dot{width:7px; height:7px; border-radius:50%; background:var(--warn);}
+  .sync[data-state="synced"] .dot{background:var(--ok);}
+  .sync[data-state="syncing"] .dot{background:var(--am);}
+  .sync[data-state="offline"] .dot{background:var(--warn);}
+
+  main{max-width:640px; margin:0 auto; padding:14px 14px 0;}
+
+  .phase-row{display:flex; align-items:center; margin-bottom:10px;}
+  .phase-step{display:flex; align-items:center; flex:1 1 0; min-width:0;}
+  .phase-circle{
+    width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    font-size:10.5px; font-weight:700; flex-shrink:0; box-sizing:border-box; border:2px solid var(--line);
+    background:var(--paper); color:#B8B2A0; cursor:pointer;
+  }
+  .phase-circle.done{background:var(--accent); color:var(--accent-ink); border-color:var(--accent);}
+  .phase-circle.current{color:var(--accent); border-color:var(--accent);}
+  .phase-line{flex:1 1 6px; height:2px; background:var(--line);}
+  .phase-line.done{background:var(--accent);}
+  .phase-name{font-size:14.5px; font-weight:700; color:var(--accent); margin-bottom:16px;}
+
+  .settings-panel{
+    background:var(--paper); border:1px solid var(--line); border-radius:12px;
+    padding:14px; margin-bottom:14px; display:none; flex-direction:column; gap:10px;
+  }
+  .settings-panel.on{display:flex;}
+  .settings-panel h3{margin:0; font-size:13px;}
+  .settings-panel p{margin:0; font-size:12px; color:var(--muted); line-height:1.5;}
+  .settings-panel textarea{
+    width:100%; min-height:110px; box-sizing:border-box; border:1px solid var(--line);
+    border-radius:8px; padding:8px 10px; font-size:12px; font-family:ui-monospace,Consolas,monospace;
+  }
+  .settings-row{display:flex; gap:8px; flex-wrap:wrap;}
+  .btn{
+    border:1px solid var(--line); background:var(--paper); color:var(--ink);
+    border-radius:8px; padding:8px 14px; font-size:12.5px; font-weight:600; cursor:pointer;
+  }
+  .btn.primary{background:var(--accent); color:var(--accent-ink); border-color:var(--accent);}
+  .btn.danger{color:var(--warn); border-color:var(--warn);}
+  .import-status{font-size:12px;}
+  .import-status.ok{color:var(--accent);}
+  .import-status.err{color:var(--warn);}
+
+  .track-card{
+    background:var(--paper); border:1px solid var(--line); border-radius:16px;
+    padding:16px; margin-bottom:12px; display:flex; flex-direction:column; gap:10px;
+  }
+  .track-head{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+  .track-label{font-size:15px; font-weight:700;}
+  .status-pill{font-size:10.5px; font-weight:700; padding:4px 10px; border-radius:999px; white-space:nowrap;}
+  .status-pill.proposed{background:var(--proposed-bg); color:var(--proposed-fg);}
+  .status-pill.approved{background:var(--approved-bg); color:var(--approved-fg);}
+  .status-pill.needs{background:var(--needs-bg); color:var(--needs-fg);}
+  .track-summary{font-size:13px; color:#3A3630; line-height:1.45;}
+  .expand-btn{
+    align-self:flex-start; display:flex; align-items:center; gap:4px; background:none; border:none;
+    padding:2px 0; font-size:12px; font-weight:700; color:var(--accent); cursor:pointer; font-family:inherit;
+  }
+  .track-rows{display:flex; flex-direction:column; gap:9px; padding-top:4px; border-top:1px solid #F0ECE0;}
+  .track-row-head{display:flex; align-items:baseline; justify-content:space-between; gap:8px;}
+  .track-row-heading{font-size:12px; font-weight:700;}
+  .track-row-meta{font-size:10.5px; color:var(--muted2); white-space:nowrap;}
+  .track-row-text{font-size:12px; color:#3A3630; line-height:1.4;}
+  .track-detail{font-size:11.5px; color:var(--muted2); line-height:1.4;}
+  .track-actions{display:flex; gap:8px;}
+  .chip-btn{
+    flex:1 1 0; padding:8px 0; border-radius:10px; font-size:12.5px; font-weight:700;
+    background:var(--paper); cursor:pointer; font-family:inherit;
+  }
+  .chip-btn.approve{color:var(--accent); border:1px solid var(--accent);}
+  .chip-btn.approve.on{background:var(--accent); color:var(--accent-ink);}
+  .chip-btn.needs{color:var(--warn); border:1px solid var(--warn);}
+  .chip-btn.needs.on{background:var(--warn); color:#fff;}
+  .note-area{
+    width:100%; box-sizing:border-box; min-height:52px; resize:vertical; border:1px solid var(--line);
+    border-radius:10px; padding:8px 10px; font-size:12.5px; font-family:inherit; color:var(--ink);
+  }
+  .track-footer{
+    display:flex; align-items:center; justify-content:space-between; padding-top:8px;
+    border-top:1px solid #F0ECE0; flex-wrap:wrap; gap:8px;
+  }
+  .include-label{display:flex; align-items:center; gap:6px; font-size:12px; color:#3A3630;}
+  .weeks-ctrl{display:flex; align-items:center; gap:8px;}
+  .weeks-ctrl span{font-size:11.5px; color:var(--muted2);}
+  .step-btn{
+    width:22px; height:22px; border-radius:6px; border:1px solid var(--line); background:var(--paper);
+    font-size:14px; line-height:1; cursor:pointer;
+  }
+  .weeks-val{font-size:12.5px; font-weight:700; min-width:12px; text-align:center;}
+
+  .save-bar{
+    display:flex; flex-direction:column; gap:6px; align-items:stretch; margin:4px 0 18px;
+  }
+  .save-note{font-size:11.5px; color:var(--accent); text-align:center;}
+
+  .history-section h2{font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:18px 0 8px;}
+  .history-card{
+    background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:10px 14px;
+    margin-bottom:8px; font-size:12.5px;
+  }
+  .history-top{display:flex; justify-content:space-between; gap:8px; font-weight:700;}
+  .history-tracks{display:flex; gap:10px; margin-top:4px; flex-wrap:wrap; color:var(--muted);}
+  .history-empty{font-size:12.5px; color:var(--muted2); font-style:italic;}
+
+  .update-banner{
+    position:fixed; left:12px; right:12px; bottom:12px; z-index:50;
+    background:var(--accent); color:var(--accent-ink); border:none; border-radius:10px;
+    padding:12px 16px; font-size:14px; font-weight:600; text-align:center;
+    box-shadow:0 4px 14px rgba(0,0,0,.2); cursor:pointer;
+  }
+  .stale-block{
+    position:fixed; inset:0; z-index:100; background:rgba(31,36,32,.55);
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .stale-block-card{
+    background:var(--paper); border-radius:12px; padding:22px 20px; max-width:360px;
+    text-align:center; box-shadow:0 10px 30px rgba(0,0,0,.3); font-size:14.5px; line-height:1.5;
+  }
+  .stale-block-card button{
+    margin-top:14px; border:none; background:var(--accent); color:var(--accent-ink);
+    border-radius:8px; padding:10px 20px; font-size:14px; font-weight:600; cursor:pointer;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-row">
+    <div>
+      <div class="eyebrow">Meal Plan</div>
+      <h1 id="weekTitle">Week —</h1>
+      <div class="sub" id="weekSub">&nbsp;</div>
+    </div>
+    <button class="gear-btn" onclick="toggleSettings()" title="Load a new week / view history">&#9881;</button>
+  </div>
+  <div class="sync" id="syncBadge" data-state="offline">
+    <span class="dot"></span><span id="syncLabel">offline</span>
+  </div>
+</header>
+
+<main>
+  <div class="phase-row" id="phaseRow"></div>
+  <div class="phase-name" id="phaseName"></div>
+
+  <div class="settings-panel" id="settingsPanel">
+    <h3>Load this week's run</h3>
+    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code> + <code>tracks</code>. Replaces the tracks you include below; anything left out keeps its current data.</p>
+    <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":3},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
+    <div class="settings-row">
+      <button class="btn primary" onclick="importWeek()">Load this week</button>
+      <button class="btn" onclick="copyStateJson()">Copy current as JSON</button>
+      <button class="btn danger" onclick="startNewWeek()">Archive &amp; start new week</button>
+    </div>
+    <div class="import-status" id="importStatus"></div>
+  </div>
+
+  <div id="tracksRoot"></div>
+
+  <div class="save-bar">
+    <button class="btn primary" onclick="manualSave()">Save review</button>
+    <div class="save-note" id="savedNote" style="display:none;">Saved &mdash; synced to Firebase.</div>
+  </div>
+
+  <div class="history-section">
+    <h2>Past weeks</h2>
+    <div id="historyRoot"></div>
+  </div>
+</main>
+
+<!-- Firebase SDK (compat) -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+<script>
+// ============================================================================
+// DATA MODEL
+// STATE = {
+//   week:    { label, dateRange, phaseIndex (0-5, see PHASE_NAMES) },
+//   tracks:  { dinner|lunch|personal: { label, status (proposed|approved|needs),
+//              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
+//   history: [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ]
+// }
+// This dashboard reviews a run the Meal Plan Pipeline (a prompt-driven
+// process, not code — see the vault's meal-plan-pipeline spec) already
+// produced elsewhere. It never generates meals itself. A new week's data
+// arrives either by pasting JSON into the Settings panel, or by an LLM
+// session with vault/pantry access (Codex, Claude Code) writing straight to
+// Firebase via a REST PUT — see README.md "Feeding a new week in".
+// ============================================================================
+
+var PHASE_NAMES = ["Pantry Check", "Ad Intake", "Item Picker", "Recipe Picker", "Cart Build + Prep Plan", "Order & Pickup / Follow-Up"];
+var TRACK_IDS = ["dinner", "lunch", "personal"];
+var SCHEMA_VERSION = 1;
+var HISTORY_CAP = 26; // about six months of weekly runs
+
+var _counter = 0;
+function uid(prefix){ return prefix + "-" + (++_counter) + "-" + Date.now(); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+// The real first run — WK49, 2026-11-30 — confirmed 5 dinner servings
+// (3 adults + 2 of 3 kids) and ~2,000 kcal/day for Personal Plan, per the
+// vault's "Meal plan pipeline spec and status.md" §6.1/§6.3 corrections.
+function defaultState(){
+  return {
+    week: { label: "Week 49", dateRange: "Nov 30 – Dec 6, 2026", phaseIndex: 3 },
+    tracks: {
+      dinner: {
+        label: "Family Dinner", status: "proposed",
+        summary: "7 dinners planned, serving 5 (3 adults + 2 of 3 kids).",
+        detail: "Tap to see each night's meal.",
+        rows: [
+          {heading:"Mon", text:"Thanksgiving turkey, mac & cheese, and broccoli", meta:"~525 cal"},
+          {heading:"Tue", text:"Turkey and kidney bean chili with rice", meta:"~380 cal"},
+          {heading:"Wed", text:"Teriyaki chicken, rice, and broccoli", meta:"~620 cal"},
+          {heading:"Thu", text:"Spaghetti with sweet Italian sausage and peas", meta:"~600 cal"},
+          {heading:"Fri", text:"Cheddar beef tacos with peppers", meta:"~585 cal"},
+          {heading:"Sat", text:"Coconut chicken curry with rice", meta:"~480 cal"},
+          {heading:"Sun", text:"Cheddar, pepper & pea frittata with biscuits", meta:"~495 cal"}
+        ],
+        note: "", include: true, weeksAhead: 1
+      },
+      lunch: {
+        label: "Kids' Lunch", status: "proposed",
+        summary: "Raisins, applesauce, Goldfish or chips, plus a wrap or PB&J bagel.",
+        detail: "First partial pass — real constraints not yet confirmed.",
+        rows: [
+          {heading:"Main", text:"Turkey-cheddar tortilla, or peanut butter & strawberry bagel", meta:"school-dependent"},
+          {heading:"Snack", text:"Goldfish or classic potato chips", meta:""},
+          {heading:"Side", text:"1 mini raisin pack + 1 applesauce cup", meta:"~10 of each on hand"}
+        ],
+        note: "", include: true, weeksAhead: 1
+      },
+      personal: {
+        label: "Personal Plan (Chris)", status: "proposed",
+        summary: "~2,000 kcal/day · 3 repeating breakfasts, 2 lunches.",
+        detail: "Dinner comes from Family Dinner · tracked day-to-day in the OneDrive Meal Plan Pipeline folder.",
+        rows: [
+          {heading:"Mon", text:"B: Peanut butter raisin oats · L: Two turkey-cheddar wraps", meta:"1,810 cal"},
+          {heading:"Tue", text:"B: Egg and cheddar bagel · L: Two turkey-cheddar wraps", meta:"1,805 cal"},
+          {heading:"Wed", text:"B: Peanut butter raisin oats · L: Leftover chili and rice", meta:"1,765 cal"},
+          {heading:"Thu", text:"B: Peanut butter bagel and yogurt · L: Leftover teriyaki chicken bowl", meta:"1,815 cal"},
+          {heading:"Fri", text:"B: Egg and cheddar bagel · L: One wrap + Greek yogurt", meta:"1,800 cal"},
+          {heading:"Sat", text:"B: Peanut butter raisin oats · L: Leftover beef tacos", meta:"1,790 cal"},
+          {heading:"Sun", text:"B: Peanut butter bagel and yogurt · L: Leftover coconut chicken bowl", meta:"1,810 cal"}
+        ],
+        note: "", include: true, weeksAhead: 1
+      }
+    },
+    history: []
+  };
+}
+
+// ============================================================================
+// NORMALIZATION — Firebase Realtime Database silently turns JS arrays into
+// numeric-keyed objects on write; always run incoming array fields through
+// this before using them as arrays.
+// ============================================================================
+function _fbArr(val){
+  if(!val) return [];
+  if(Array.isArray(val)) return val;
+  if(typeof val === 'object'){
+    var keys = Object.keys(val);
+    if(keys.length>0 && keys.every(function(k){return /^\d+$/.test(k);})){
+      return keys.sort(function(a,b){return +a-+b;}).map(function(k){return val[k];});
+    }
+  }
+  return [];
+}
+
+function normalizeTrack(t, fallbackLabel){
+  t = t || {};
+  return {
+    label: t.label || fallbackLabel,
+    status: (t.status === "approved" || t.status === "needs") ? t.status : "proposed",
+    summary: String(t.summary || ""),
+    detail: String(t.detail || ""),
+    rows: _fbArr(t.rows).map(function(r){ return {heading:String(r.heading||""), text:String(r.text||""), meta:String(r.meta||"")}; }),
+    note: String(t.note || ""),
+    include: t.include !== false,
+    weeksAhead: (typeof t.weeksAhead === "number" && t.weeksAhead >= 1) ? Math.min(4, t.weeksAhead) : 1
+  };
+}
+
+function normalizeState(data){
+  data = data || {};
+  var seed = defaultState();
+  var tracks = {};
+  TRACK_IDS.forEach(function(id){
+    tracks[id] = normalizeTrack((data.tracks || {})[id], seed.tracks[id].label);
+  });
+  return {
+    week: {
+      label: String((data.week && data.week.label) || seed.week.label),
+      dateRange: String((data.week && data.week.dateRange) || seed.week.dateRange),
+      phaseIndex: (data.week && typeof data.week.phaseIndex === "number") ? Math.max(0, Math.min(5, data.week.phaseIndex)) : 0
+    },
+    tracks: tracks,
+    history: _fbArr(data.history).slice(0, HISTORY_CAP)
+  };
+}
+
+var STATE = null;
+var LS_KEY = "meal-plan-dashboard-v1";
+
+function loadLocal(){
+  try{
+    var raw = localStorage.getItem(LS_KEY);
+    if(raw) return normalizeState(JSON.parse(raw));
+  }catch(e){}
+  return null;
+}
+function saveLocal(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(STATE)); }catch(e){}
+}
+
+STATE = loadLocal() || defaultState();
+
+// Per-track "meals expanded" is display state only, never synced.
+var _expanded = { dinner: true, lunch: false, personal: false };
+var _settingsOpen = false;
+
+// ============================================================================
+// RENDER
+// ============================================================================
+function render(){
+  document.getElementById('weekTitle').textContent = STATE.week.label;
+  document.getElementById('weekSub').textContent = STATE.week.dateRange + " · review, flag, and set next run here";
+
+  var idx = STATE.week.phaseIndex;
+  var phaseHtml = PHASE_NAMES.map(function(name, i){
+    var done = i < idx, current = i === idx;
+    var circleCls = 'phase-circle' + (done?' done':'') + (current?' current':'');
+    var lineCls = 'phase-line' + (done?' done':'');
+    return '<div class="phase-step">' +
+      '<div class="'+circleCls+'" onclick="setPhase('+i+')" title="'+esc(name)+'">'+(i+1)+'</div>' +
+      (i < PHASE_NAMES.length-1 ? '<div class="'+lineCls+'"></div>' : '') +
+    '</div>';
+  }).join('');
+  document.getElementById('phaseRow').innerHTML = phaseHtml;
+  document.getElementById('phaseName').textContent = PHASE_NAMES[idx];
+
+  document.getElementById('settingsPanel').classList.toggle('on', _settingsOpen);
+
+  document.getElementById('tracksRoot').innerHTML = TRACK_IDS.map(renderTrackCard).join('');
+  document.getElementById('historyRoot').innerHTML = renderHistory();
+}
+
+function renderTrackCard(id){
+  var t = STATE.tracks[id];
+  var expanded = !!_expanded[id];
+  var rowsHtml = t.rows.map(function(r){
+    return '<div>' +
+      '<div class="track-row-head"><div class="track-row-heading">'+esc(r.heading)+'</div><div class="track-row-meta">'+esc(r.meta)+'</div></div>' +
+      '<div class="track-row-text">'+esc(r.text)+'</div>' +
+    '</div>';
+  }).join('');
+  var unit = id === "lunch" ? " items" : " meals";
+
+  return '' +
+  '<div class="track-card">' +
+    '<div class="track-head">' +
+      '<div class="track-label">'+esc(t.label)+'</div>' +
+      '<div class="status-pill '+t.status+'">'+ (t.status==="approved"?"Approved":t.status==="needs"?"Needs changes":"Proposed") +'</div>' +
+    '</div>' +
+    '<div class="track-summary">'+esc(t.summary)+'</div>' +
+    (t.rows.length ? (
+      '<button class="expand-btn" onclick="toggleExpand(\''+id+'\')">' +
+        '<span>'+(expanded ? "Hide meals" : ("View all "+t.rows.length+unit))+'</span>' +
+        '<span style="font-size:10px;">'+(expanded?"&#9652;":"&#9662;")+'</span>' +
+      '</button>' +
+      (expanded ? '<div class="track-rows">'+rowsHtml+'</div>' : '')
+    ) : '') +
+    '<div class="track-detail">'+esc(t.detail)+'</div>' +
+    '<div class="track-actions">' +
+      '<button class="chip-btn approve'+(t.status==="approved"?" on":"")+'" onclick="setTrackStatus(\''+id+'\',\'approved\')">Approve</button>' +
+      '<button class="chip-btn needs'+(t.status==="needs"?" on":"")+'" onclick="setTrackStatus(\''+id+'\',\'needs\')">Needs changes</button>' +
+    '</div>' +
+    (t.status==="needs" ? '<textarea class="note-area" placeholder="What should change?" onchange="setTrackNote(\''+id+'\',this.value)">'+esc(t.note)+'</textarea>' : '') +
+    '<div class="track-footer">' +
+      '<label class="include-label"><input type="checkbox" '+(t.include?'checked':'')+' onchange="setTrackInclude(\''+id+'\',this.checked)"><span>Include next run</span></label>' +
+      '<div class="weeks-ctrl">' +
+        '<span>weeks ahead</span>' +
+        '<button class="step-btn" onclick="stepWeeks(\''+id+'\',-1)" aria-label="Decrease">&minus;</button>' +
+        '<span class="weeks-val">'+t.weeksAhead+'</span>' +
+        '<button class="step-btn" onclick="stepWeeks(\''+id+'\',1)" aria-label="Increase">+</button>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function renderHistory(){
+  if(!STATE.history.length) return '<div class="history-empty">No archived weeks yet — use "Archive &amp; start new week" once this week is reviewed.</div>';
+  return STATE.history.map(function(h){
+    var bits = TRACK_IDS.map(function(id){
+      var ht = h.tracks && h.tracks[id];
+      if(!ht) return '';
+      var label = STATE.tracks[id] ? STATE.tracks[id].label.split(' ')[0] : id;
+      return esc(label) + ': ' + (ht.status==="approved"?"Approved":ht.status==="needs"?"Needs changes":"Proposed") + (ht.weeksAhead>1 ? ' ('+ht.weeksAhead+'wk)' : '');
+    }).filter(Boolean).join(' · ');
+    return '<div class="history-card">' +
+      '<div class="history-top"><span>'+esc(h.weekLabel)+'</span><span>'+esc(h.dateRange)+'</span></div>' +
+      '<div class="history-tracks">'+bits+'</div>' +
+    '</div>';
+  }).join('');
+}
+
+// ============================================================================
+// MUTATIONS — every mutation calls persist()
+// ============================================================================
+function persist(){
+  saveLocal();
+  render();
+  if(typeof FB !== "undefined") FB.scheduleWrite();
+}
+
+function setPhase(i){ STATE.week.phaseIndex = i; persist(); }
+function toggleExpand(id){ _expanded[id] = !_expanded[id]; render(); }
+function setTrackStatus(id, status){
+  var t = STATE.tracks[id];
+  t.status = (t.status === status) ? "proposed" : status;
+  persist();
+}
+function setTrackNote(id, value){ STATE.tracks[id].note = value; persist(); }
+function setTrackInclude(id, checked){ STATE.tracks[id].include = checked; persist(); }
+function stepWeeks(id, delta){
+  var t = STATE.tracks[id];
+  t.weeksAhead = Math.max(1, Math.min(4, t.weeksAhead + delta));
+  persist();
+}
+
+function manualSave(){
+  persist();
+  var note = document.getElementById('savedNote');
+  note.style.display = 'block';
+  setTimeout(function(){ note.style.display = 'none'; }, 2500);
+}
+
+function toggleSettings(){ _settingsOpen = !_settingsOpen; render(); }
+
+function setImportStatus(msg, ok){
+  var el = document.getElementById('importStatus');
+  el.textContent = msg;
+  el.className = 'import-status ' + (ok ? 'ok' : 'err');
+}
+
+// Loads a new week's run into the current review slate. Only the tracks
+// present in the pasted JSON are replaced (status reset to "proposed",
+// note cleared, include/weeksAhead reset to defaults); any track left out
+// keeps whatever is already on screen. This is the bridge between the
+// prompt-driven pipeline (which produces this JSON in chat) and the
+// dashboard — see README.md "Feeding a new week in".
+function importWeek(){
+  var raw = document.getElementById('importBox').value.trim();
+  if(!raw){ setImportStatus('Paste a week\'s JSON first.', false); return; }
+  var data;
+  try{ data = JSON.parse(raw); }
+  catch(e){ setImportStatus('Not valid JSON: ' + e.message, false); return; }
+
+  if(data.week){
+    STATE.week.label = String(data.week.label || STATE.week.label);
+    STATE.week.dateRange = String(data.week.dateRange || STATE.week.dateRange);
+    if(typeof data.week.phaseIndex === "number") STATE.week.phaseIndex = Math.max(0, Math.min(5, data.week.phaseIndex));
+  }
+  var loadedTracks = [];
+  TRACK_IDS.forEach(function(id){
+    var incoming = data.tracks && data.tracks[id];
+    if(!incoming) return;
+    var label = STATE.tracks[id].label;
+    STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", note: "", include: true, weeksAhead: 1}), label);
+    loadedTracks.push(id);
+  });
+  if(!loadedTracks.length){ setImportStatus('No matching tracks found (expected "dinner", "lunch", and/or "personal" under "tracks").', false); return; }
+  persist();
+  setImportStatus('Loaded: ' + loadedTracks.join(', ') + '. Close this panel to review.', true);
+  document.getElementById('importBox').value = '';
+}
+
+function copyStateJson(){
+  var payload = { week: STATE.week, tracks: {} };
+  TRACK_IDS.forEach(function(id){
+    var t = STATE.tracks[id];
+    payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
+  });
+  var text = JSON.stringify(payload, null, 2);
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ setImportStatus('Copied current week as JSON.', true); });
+  } else {
+    setImportStatus(text, true);
+  }
+}
+
+// Archives the current week's review state (status + weeksAhead per track,
+// not the full meal list — that stays the system of record in the vault's
+// Weekly menu log and the OneDrive Meal Plan Pipeline folder) into history,
+// then clears the slate for the next run's import. Caps history at
+// HISTORY_CAP entries, dropping the oldest.
+function startNewWeek(){
+  if(!confirm('Archive "'+STATE.week.label+'" and clear the slate for a new week?')) return;
+  var snapshot = {
+    weekLabel: STATE.week.label,
+    dateRange: STATE.week.dateRange,
+    archivedAt: new Date().toISOString(),
+    tracks: {}
+  };
+  TRACK_IDS.forEach(function(id){
+    var t = STATE.tracks[id];
+    snapshot.tracks[id] = { status: t.status, weeksAhead: t.weeksAhead };
+  });
+  STATE.history.unshift(snapshot);
+  STATE.history = STATE.history.slice(0, HISTORY_CAP);
+
+  STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: 0 };
+  TRACK_IDS.forEach(function(id){
+    var label = STATE.tracks[id].label;
+    STATE.tracks[id] = normalizeTrack({label:label}, label);
+    STATE.tracks[id].rows = [];
+    STATE.tracks[id].summary = "Awaiting this track's next run.";
+  });
+  _settingsOpen = true;
+  persist();
+  setImportStatus('Archived. Paste the new week\'s JSON above when it\'s ready.', true);
+}
+
+// ============================================================================
+// STALE / UPDATE-CHECK UI
+// ============================================================================
+function hardReload(){ location.href = location.pathname + '?v=' + Date.now(); }
+var _staleBlocked = false;
+function showStaleBlock(){
+  if(_staleBlocked) return;
+  _staleBlocked = true;
+  var o = document.createElement('div');
+  o.className = 'stale-block';
+  o.innerHTML = '<div class="stale-block-card">' +
+    'This app is out of date — someone else has already saved a newer version. ' +
+    'Reload to keep editing safely (nothing you\'ve already saved will be lost).' +
+    '<br><button onclick="hardReload()">Reload</button>' +
+    '</div>';
+  document.body.appendChild(o);
+}
+
+render();
+
+// ============================================================================
+// FIREBASE SYNC MODULE
+// Reuses the shared "mcdonald-dashboard-01" project (the family-web-app
+// pattern's default choice — no Firebase console work needed, "sessions/"
+// is already open read/write). Path: sessions/meal-plan (unique slug, see
+// the vault's family-web-app/TEMPLATE_PROCESS.md §4 slug table).
+// ============================================================================
+var FB = (function(){
+  var _config = {
+    apiKey:            "AIzaSyDfz3LP9wJcHMJceKh-p9ns7BurCA0TUu0",
+    authDomain:        "mcdonald-dashboard-01.firebaseapp.com",
+    projectId:         "mcdonald-dashboard-01",
+    storageBucket:     "mcdonald-dashboard-01.firebasestorage.app",
+    messagingSenderId: "599419819555",
+    appId:             "1:599419819555:web:20f52ce576f1aed6b40396",
+    databaseURL:       "https://mcdonald-dashboard-01-default-rtdb.firebaseio.com"
+  };
+
+  var _db=null, _ref=null, _writeTimer=null, _lastSavedAt=null, _initialized=false, _listenerOn=false;
+
+  function _setStatus(state,label){
+    var b=document.getElementById('syncBadge'), l=document.getElementById('syncLabel');
+    if(b) b.setAttribute('data-state', state);
+    if(l) l.textContent = label || state;
+  }
+
+  function _buildPayload(){
+    return {
+      kind: "meal-plan-dashboard",
+      version: SCHEMA_VERSION,
+      savedAt: new Date().toISOString(),
+      week: STATE.week,
+      tracks: STATE.tracks,
+      history: STATE.history
+    };
+  }
+
+  function _applyPayload(result){
+    if(!result) return;
+    STATE = normalizeState(result);
+    saveLocal();
+    render();
+  }
+
+  function _doWrite(){
+    if(!_ref || _staleBlocked) return;
+    _setStatus('syncing','syncing...');
+    var payload = _buildPayload();
+    _lastSavedAt = payload.savedAt;
+    _ref.set(payload).then(function(){ _setStatus('synced','synced'); })
+                      .catch(function(){ _setStatus('offline','offline'); });
+  }
+  function scheduleWrite(){
+    if(!_initialized) return;
+    clearTimeout(_writeTimer);
+    _writeTimer = setTimeout(_doWrite, 300);
+  }
+
+  function init(){
+    try{
+      if(typeof firebase === 'undefined' || !firebase.app){ _setStatus('offline','offline'); return; }
+      var app = firebase.apps.length ? firebase.app() : firebase.initializeApp(_config);
+      _db = firebase.database(app);
+      _ref = _db.ref('sessions/meal-plan');
+      _initialized = true;
+      _setStatus('syncing','loading...');
+
+      _ref.once('value').then(function(snap){
+        var data = snap.val();
+        if(data && data.savedAt){
+          _lastSavedAt = data.savedAt;
+          if(typeof data.version === 'number' && data.version > SCHEMA_VERSION){
+            showStaleBlock();
+            _setStatus('offline','out of date');
+          } else {
+            _applyPayload(data);
+            _setStatus('synced','synced');
+          }
+        } else {
+          _doWrite(); // nothing in Firebase yet — seed it with our current (local/default) state
+        }
+        if(!_listenerOn){
+          _listenerOn = true;
+          _ref.on('value', function(snap2){
+            var remote = snap2.val();
+            if(!remote || !remote.savedAt) return;
+            if(_lastSavedAt && remote.savedAt <= _lastSavedAt) return;
+            _lastSavedAt = remote.savedAt;
+            if(typeof remote.version === 'number' && remote.version > SCHEMA_VERSION){
+              showStaleBlock();
+              _setStatus('offline','out of date');
+              return;
+            }
+            _setStatus('syncing','syncing...');
+            _applyPayload(remote);
+            _setStatus('synced','synced');
+          });
+        }
+      }).catch(function(){ _setStatus('offline','offline'); });
+    }catch(e){ _setStatus('offline','offline'); }
+  }
+
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    setTimeout(init, 100);
+  }
+
+  return { scheduleWrite: scheduleWrite };
+})();
+
+// ============================================================================
+// UPDATE CHECK — same pattern as the other family-web-app apps: phones that
+// "Add to Home Screen" keep this page suspended and reuse a stale copy.
+// ============================================================================
+(function(){
+  var CHECK_INTERVAL_MS = 5*60*1000;
+  var _knownTag = null;
+  function check(){
+    fetch(location.pathname, {method:'HEAD', cache:'no-store'}).then(function(r){
+      var tag = r.headers.get('etag') || r.headers.get('last-modified');
+      if(!tag) return;
+      if(_knownTag && tag !== _knownTag) showBanner();
+      _knownTag = tag;
+    }).catch(function(){});
+  }
+  function showBanner(){
+    if(document.getElementById('updateBanner')) return;
+    var b = document.createElement('div');
+    b.id = 'updateBanner';
+    b.className = 'update-banner';
+    b.textContent = 'A new version is available — tap to reload';
+    b.onclick = hardReload;
+    document.body.appendChild(b);
+  }
+  check();
+  setInterval(check, CHECK_INTERVAL_MS);
+  document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') check(); });
+  window.addEventListener('pageshow', check);
+})();
+</script>
+</body>
+</html>

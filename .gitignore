@@ -1,0 +1,8 @@
+# Firebase cache / logs (no Firebase CLI config in this repo, but harmless to ignore)
+.firebase/
+firebase-debug.log*
+firebase-debug.*.log*
+
+# OS cruft
+.DS_Store
+Thumbs.db
