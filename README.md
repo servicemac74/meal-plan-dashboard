@@ -9,14 +9,14 @@ If you are an AI coding assistant picking this repo up with no memory of prior s
 ## Architecture
 
 - **One file, no build step.** `index.html` is the entire app: HTML + CSS + vanilla JS inline.
-- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Four parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record).
+- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Five parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record).
 - **Persistence is two-layer:** `localStorage` (works offline) and **Firebase Realtime Database** — the shared `mcdonald-dashboard-01` project (same one the MCD/Redhelm dashboards use), at path `sessions/meal-plan`. Reusing the shared project needed no Firebase console setup — its rules already open all of `sessions/` to read/write (the family-web-app pattern's default choice; see the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md` §D). Firebase is optional at the code level — the app still works from `localStorage` alone if the SDK fails to load or the network is down.
 - **Schema versioning guards against data loss**, same mechanism as the other apps on this pattern: every write tags the payload with `SCHEMA_VERSION`. A client that sees a saved version higher than it understands blocks all editing with a full-screen reload prompt instead of silently clobbering newer data.
 - **Hosting is GitHub Pages.** No `firebase.json`/`.firebaserc` in this repo — nothing here deploys Firebase config; it only talks to the already-configured shared project's Realtime Database over the client SDK.
 
 ## Feeding a new week in
 
-Any of `week`, `pantry`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
+Any of `week`, `pantry`, `wantList`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
 
 **On your phone:** tap the gear icon (top right) → paste JSON into the textarea → "Load this week."
 
@@ -46,6 +46,18 @@ Three ways to actually get data in, same shape of data in all three:
    Use `PATCH`, not `PUT` — `PATCH` only touches the top-level keys you send (`week`, `pantry`, `tracks`), leaving `history` and any track you don't mention untouched. A raw REST push bypasses the in-app paste path's reset-on-import logic (`normalizeTrack()`'s status/note/include/weeksAhead reset only runs when JSON is pasted through the app's own Settings panel). So when pushing a track directly, set `"status": "proposed", "note": "", "include": true, "weeksAhead": 1` explicitly — otherwise a new run can silently inherit the previous week's "Approved" status. (Pantry has no such reset to worry about — it's pure display data, no status field.)
 
    `savedAt` must be newer (ISO 8601, lexically greater) than whatever's already stored, or connected clients won't pick up the change until they reload.
+
+## Want list format (no Kroger ad this week)
+
+The gear-icon panel has a second, separate box just for this — not the structured JSON box above — because it's meant to be the fast path, especially on a phone. It accepts any of three formats, auto-detected:
+
+- **JSON**: `{"wantList":{"items":[{"item":"Milk","category":"","notes":""}]}}`, or a bare array of item name strings.
+- **CSV**: a header row containing an "item" column triggers CSV mode (`Item,Category,Notes` — `Category`/`Notes` optional). Quoted fields are supported, so `"Rice, white",Pantry,2 lb bag` parses as one item, not two.
+- **Free text**: no JSON brackets, no recognized CSV header → one item per line. This is the default for anything typed straight into a phone.
+
+`category`/`notes` are optional and often blank — Ad Intake (done in chat, not in this app) is what actually categorizes and curates the list, the same as it would with a real ad. The want-list card has no approval gate for the same reason the pantry card doesn't: it's raw input, not a reviewed result.
+
+To clear an existing want list, use the main "Load this week" JSON box with `{"wantList":{"items":[]}}` — the dedicated want-list box treats zero parsed items as a mistake (nothing pasted, or unparseable text), not a clear-it request.
 
 ## Pantry Check format for Codex
 
@@ -77,9 +89,10 @@ Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped 
 
 ```
 STATE = {
-  week:    { label, dateRange, phaseIndex },   // phaseIndex 0-5, see PHASE_NAMES in index.html
-  pantry:  { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
-  tracks:  {
+  week:     { label, dateRange, phaseIndex },   // phaseIndex 0-5, see PHASE_NAMES in index.html
+  pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
+  wantList: { capturedAt, items:[{item,category,notes}] },
+  tracks:   {
     dinner:   { label, status, summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead },
     lunch:    { ...same shape... },
     personal: { ...same shape... }
@@ -92,12 +105,12 @@ STATE = {
 
 The gear-icon panel has two reset buttons, both of which snapshot each track's `status`/`weeksAhead` into `history` (not the day-by-day `rows` — those live permanently in the vault's Weekly menu log and the OneDrive folder, which this app treats as the real archive) and clear the three track cards back to empty:
 
-- **"Clear tracks, keep pantry"** — resets `week`/`tracks` but leaves `STATE.pantry` and `week.phaseIndex` untouched. For iterating on Ad Intake/Recipe Picker attempts against the same Pantry Check snapshot without re-pasting it each time.
-- **"Clear everything"** — also wipes `pantry` and resets `phaseIndex` to `0` (Pantry Check). For an actual new week.
+- **"Clear tracks, keep inputs"** — resets `week`/`tracks` but leaves `STATE.pantry`, `STATE.wantList`, and `week.phaseIndex` untouched. For iterating on Ad Intake/Recipe Picker attempts against the same pantry/want-list inputs without re-pasting them each time.
+- **"Clear everything"** — also wipes `pantry` and `wantList`, and resets `phaseIndex` to `0` (Pantry Check). For an actual new week.
 
 ## Running and validating locally
 
-No build step — open `index.html` directly in a browser, or serve the folder with any static file server. To check a change didn't break anything: load the page, confirm the sync badge reaches "synced" (or "offline" with no console errors if there's no network), expand/collapse a track, approve/flag a track, paste a small test JSON into the import panel, confirm "Clear tracks, keep pantry" moves the current week into "Past weeks" while leaving the Pantry Check card alone, and confirm "Clear everything" also clears it.
+No build step — open `index.html` directly in a browser, or serve the folder with any static file server. To check a change didn't break anything: load the page, confirm the sync badge reaches "synced" (or "offline" with no console errors if there's no network), expand/collapse a track, approve/flag a track, paste a small test JSON into the import panel, test all three want-list formats (JSON/CSV/free text — especially an item name containing a comma, to confirm CSV mode doesn't mis-split it), confirm "Clear tracks, keep inputs" moves the current week into "Past weeks" while leaving the Pantry Check and Want List cards alone, and confirm "Clear everything" also clears those.
 
 ## Deployment
 

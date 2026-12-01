@@ -197,14 +197,25 @@
       <button class="btn primary" onclick="importWeek()">Load this week</button>
       <button class="btn" onclick="copyStateJson()">Copy current as JSON</button>
     </div>
+    <div class="import-status" id="importStatus"></div>
+
+    <h3 style="margin-top:14px;">Want list <span style="font-weight:400; color:var(--muted2); font-size:11px;">(no Kroger ad this week?)</span></h3>
+    <p>Paste or type items any way you have them — <strong>JSON</strong> (<code>{"wantList":{"items":[...]}}</code>), <strong>CSV</strong> (needs a header row with "item" in it), or just <strong>one item per line</strong>. The format is auto-detected, so there's nothing to choose.</p>
+    <textarea id="wantListBox" placeholder="Milk&#10;Eggs&#10;Chicken thighs&#10;Bread"></textarea>
     <div class="settings-row">
-      <button class="btn danger" onclick="resetWeek(true)">Clear tracks, keep pantry</button>
+      <button class="btn primary" onclick="importWantList()">Load want list</button>
+      <button class="btn" onclick="copyWantListText()">Copy current as text</button>
+    </div>
+    <div class="import-status" id="wantListStatus"></div>
+
+    <div class="settings-row" style="margin-top:14px;">
+      <button class="btn danger" onclick="resetWeek(true)">Clear tracks, keep inputs</button>
       <button class="btn danger" onclick="resetWeek(false)">Clear everything</button>
     </div>
-    <div class="import-status" id="importStatus"></div>
   </div>
 
   <div id="pantryRoot"></div>
+  <div id="wantListRoot"></div>
   <div id="tracksRoot"></div>
 
   <div class="save-bar">
@@ -226,11 +237,14 @@
 // ============================================================================
 // DATA MODEL
 // STATE = {
-//   week:    { label, dateRange, phaseIndex (0-5, see PHASE_NAMES) },
-//   pantry:  { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
-//   tracks:  { dinner|lunch|personal: { label, status (proposed|approved|needs),
+//   week:     { label, dateRange, phaseIndex (0-5, see PHASE_NAMES) },
+//   pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
+//   wantList: { capturedAt, items:[{item,category,notes}] } — an alternative
+//             Ad Intake input for a week with no Kroger ad; raw, uncategorized
+//             by default (categorizing is Ad Intake's job, same as with an ad).
+//   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
-//   history: [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ]
+//   history:  [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ]
 // }
 // This dashboard reviews a run the Meal Plan Pipeline (a prompt-driven
 // process, not code — see the vault's meal-plan-pipeline spec) already
@@ -247,7 +261,9 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // Pantry Check inventory + candidate recipes) — older saved data has no
 // pantry field, so normalizeState()/normalizePantry() default it to an
 // empty, clearly-"not captured yet" state rather than crashing the render.
-var SCHEMA_VERSION = 2;
+// v3 (2026-11-30): added STATE.wantList (an alternative Ad Intake input for
+// a week with no Kroger ad) — same defaulting approach via normalizeWantList().
+var SCHEMA_VERSION = 3;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -261,6 +277,7 @@ function defaultState(){
   return {
     week: { label: "Week 49", dateRange: "Nov 30 – Dec 6, 2026", phaseIndex: 3 },
     pantry: { capturedAt: "", items: [], candidates: [] },
+    wantList: { capturedAt: "", items: [] },
     tracks: {
       dinner: {
         label: "Family Dinner", status: "proposed",
@@ -350,6 +367,17 @@ function normalizePantry(p){
   };
 }
 
+function normalizeWantList(w){
+  w = w || {};
+  return {
+    capturedAt: String(w.capturedAt || ""),
+    items: _fbArr(w.items).map(function(i){
+      if(typeof i === "string") return { item: i, category: "", notes: "" };
+      return { item: String(i.item || ""), category: String(i.category || ""), notes: String(i.notes || "") };
+    }).filter(function(i){ return i.item; })
+  };
+}
+
 function normalizeState(data){
   data = data || {};
   var seed = defaultState();
@@ -364,6 +392,7 @@ function normalizeState(data){
       phaseIndex: (data.week && typeof data.week.phaseIndex === "number") ? Math.max(0, Math.min(5, data.week.phaseIndex)) : 0
     },
     pantry: normalizePantry(data.pantry),
+    wantList: normalizeWantList(data.wantList),
     tracks: tracks,
     history: _fbArr(data.history).slice(0, HISTORY_CAP)
   };
@@ -412,6 +441,7 @@ function render(){
   document.getElementById('settingsPanel').classList.toggle('on', _settingsOpen);
 
   document.getElementById('pantryRoot').innerHTML = renderPantryCard();
+  document.getElementById('wantListRoot').innerHTML = renderWantListCard();
   document.getElementById('tracksRoot').innerHTML = TRACK_IDS.map(renderTrackCard).join('');
   document.getElementById('historyRoot').innerHTML = renderHistory();
 }
@@ -470,6 +500,35 @@ function renderPantryCard(){
   '</div>';
 }
 function togglePantryExpand(){ _pantryExpanded = !_pantryExpanded; render(); }
+
+// Shown only when there's something to show — a week with a real Kroger ad
+// has no want list and this card just doesn't render, no empty placeholder
+// cluttering the normal path. No approval gate here either: this is Ad
+// Intake's raw input, not a reviewed result.
+var _wantListExpanded = false;
+function renderWantListCard(){
+  var w = STATE.wantList;
+  if(!w.items.length) return '';
+  var rowsHtml = w.items.map(function(i){
+    var extra = [i.category, i.notes].filter(Boolean).join(' · ');
+    return '<div class="pantry-item-row">' +
+      '<div class="pantry-item-name">'+esc(i.item)+(extra ? ' <span class="pantry-item-notes">— '+esc(extra)+'</span>' : '')+'</div>' +
+    '</div>';
+  }).join('');
+  return '' +
+  '<div class="track-card pantry-card">' +
+    '<div class="track-head">' +
+      '<div class="track-label">Want List</div>' +
+      (w.capturedAt ? '<div class="pantry-meta">captured '+esc(w.capturedAt)+'</div>' : '') +
+    '</div>' +
+    '<button class="expand-btn" onclick="toggleWantListExpand()">' +
+      '<span>'+(_wantListExpanded ? "Hide items" : ("View "+w.items.length+" item"+(w.items.length===1?"":"s")))+'</span>' +
+      '<span style="font-size:10px;">'+(_wantListExpanded?"&#9652;":"&#9662;")+'</span>' +
+    '</button>' +
+    (_wantListExpanded ? '<div class="track-rows">'+rowsHtml+'</div>' : '') +
+  '</div>';
+}
+function toggleWantListExpand(){ _wantListExpanded = !_wantListExpanded; render(); }
 
 function renderTrackCard(id){
   var t = STATE.tracks[id];
@@ -592,6 +651,10 @@ function importWeek(){
     STATE.pantry = normalizePantry(data.pantry);
     loaded.push('pantry');
   }
+  if(data.wantList){
+    STATE.wantList = normalizeWantList(data.wantList);
+    loaded.push('wantList');
+  }
   TRACK_IDS.forEach(function(id){
     var incoming = data.tracks && data.tracks[id];
     if(!incoming) return;
@@ -599,14 +662,14 @@ function importWeek(){
     STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", note: "", include: true, weeksAhead: 1}), label);
     loaded.push(id);
   });
-  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
+  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", "wantList", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
   persist();
   setImportStatus('Loaded: ' + loaded.join(', ') + '. Close this panel to review.', true);
   document.getElementById('importBox').value = '';
 }
 
 function copyStateJson(){
-  var payload = { week: STATE.week, pantry: STATE.pantry, tracks: {} };
+  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, tracks: {} };
   TRACK_IDS.forEach(function(id){
     var t = STATE.tracks[id];
     payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
@@ -619,16 +682,97 @@ function copyStateJson(){
   }
 }
 
+// ============================================================================
+// WANT LIST — alternative Ad Intake input for a week with no Kroger ad.
+// Accepts JSON, CSV, or one-item-per-line free text in a single box, with
+// the format auto-detected so there's nothing for Chris to pick on his
+// phone. CSV mode only triggers on a recognized "item" header, so a plain
+// line like "Rice, white" is never misread as two free-text items.
+// ============================================================================
+function parseCsvLine(line){
+  var out = [], cur = '', inQuotes = false;
+  for(var i=0; i<line.length; i++){
+    var c = line[i];
+    if(inQuotes){
+      if(c === '"'){
+        if(line[i+1] === '"'){ cur += '"'; i++; } else { inQuotes = false; }
+      } else cur += c;
+    } else {
+      if(c === '"') inQuotes = true;
+      else if(c === ',') { out.push(cur); cur = ''; }
+      else cur += c;
+    }
+  }
+  out.push(cur);
+  return out.map(function(s){ return s.trim(); });
+}
+
+function parseWantListText(raw){
+  var trimmed = raw.trim();
+  if(!trimmed) throw new Error('Nothing to load — the box is empty.');
+
+  // JSON: either {"wantList":{"items":[...]}}, {"items":[...]}, or a bare array.
+  if(trimmed[0] === '{' || trimmed[0] === '['){
+    var data = JSON.parse(trimmed); // throws with a useful message on bad JSON
+    var source = data.wantList || data;
+    var items = _fbArr(source.items || source);
+    return normalizeWantList({ capturedAt: source.capturedAt, items: items }).items;
+  }
+
+  var lines = trimmed.split(/\r\n|\r|\n/).filter(function(l){ return l.trim(); });
+
+  // CSV: only when the first line reads as a header naming an "item" column.
+  var header = parseCsvLine(lines[0]).map(function(h){ return h.toLowerCase(); });
+  var itemCol = header.indexOf('item');
+  if(itemCol !== -1){
+    var catCol = header.indexOf('category');
+    var noteCol = header.indexOf('notes');
+    return lines.slice(1).map(function(line){
+      var cells = parseCsvLine(line);
+      return { item: cells[itemCol] || '', category: catCol !== -1 ? (cells[catCol] || '') : '', notes: noteCol !== -1 ? (cells[noteCol] || '') : '' };
+    }).filter(function(i){ return i.item; });
+  }
+
+  // Free text: one item per line, nothing else required.
+  return lines.map(function(l){ return { item: l.trim(), category: '', notes: '' }; }).filter(function(i){ return i.item; });
+}
+
+function importWantList(){
+  var raw = document.getElementById('wantListBox').value;
+  var el = document.getElementById('wantListStatus');
+  var items;
+  try{ items = parseWantListText(raw); }
+  catch(e){ el.textContent = 'Could not read that: ' + e.message; el.className = 'import-status err'; return; }
+  if(!items.length){ el.textContent = 'No items found in that text. (To clear an existing want list, use the main JSON box above with {"wantList":{"items":[]}} instead — this box treats zero items as a mistake, not a clear.)'; el.className = 'import-status err'; return; }
+  STATE.wantList = { capturedAt: new Date().toISOString().slice(0,10), items: items };
+  persist();
+  el.textContent = 'Loaded ' + items.length + ' item' + (items.length===1?'':'s') + '.';
+  el.className = 'import-status ok';
+  document.getElementById('wantListBox').value = '';
+}
+
+function copyWantListText(){
+  var text = STATE.wantList.items.map(function(i){ return i.item; }).join('\n');
+  var el = document.getElementById('wantListStatus');
+  if(!text){ el.textContent = 'No want-list items loaded yet.'; el.className = 'import-status err'; return; }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ el.textContent = 'Copied as plain text, one item per line.'; el.className = 'import-status ok'; });
+  } else {
+    el.textContent = text;
+    el.className = 'import-status ok';
+  }
+}
+
 // Archives the current week's review state (status + weeksAhead per track,
 // not the full meal list — that stays the system of record in the vault's
 // Weekly menu log and the OneDrive Meal Plan Pipeline folder) into history,
 // then clears the slate for the next run's import. Caps history at
-// HISTORY_CAP entries, dropping the oldest. `keepPantry` lets Chris iterate
-// on Ad Intake/Recipe Picker attempts against the same Pantry Check snapshot
-// without re-pasting it each time — the two buttons below are the only
-// difference between a full reset and a tracks-only reset.
-function resetWeek(keepPantry){
-  var verb = keepPantry ? 'Clear the tracks (keeping the pantry data) and start fresh?' : 'Clear everything, including the pantry data, and start fresh?';
+// HISTORY_CAP entries, dropping the oldest. `keepInputs` lets Chris iterate
+// on Ad Intake/Recipe Picker attempts against the same Pantry Check / want
+// list inputs without re-pasting them each time — the two buttons below are
+// the only difference between a full reset and a tracks-only reset.
+function resetWeek(keepInputs){
+  var verb = keepInputs ? 'Clear the tracks (keeping the pantry and want-list data) and start fresh?' : 'Clear everything, including the pantry and want-list data, and start fresh?';
   if(!confirm(verb)) return;
   var snapshot = {
     weekLabel: STATE.week.label,
@@ -643,8 +787,11 @@ function resetWeek(keepPantry){
   STATE.history.unshift(snapshot);
   STATE.history = STATE.history.slice(0, HISTORY_CAP);
 
-  STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: keepPantry ? STATE.week.phaseIndex : 0 };
-  if(!keepPantry) STATE.pantry = { capturedAt: "", items: [], candidates: [] };
+  STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: keepInputs ? STATE.week.phaseIndex : 0 };
+  if(!keepInputs){
+    STATE.pantry = { capturedAt: "", items: [], candidates: [] };
+    STATE.wantList = { capturedAt: "", items: [] };
+  }
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
     STATE.tracks[id] = normalizeTrack({label:label}, label);
@@ -653,7 +800,7 @@ function resetWeek(keepPantry){
   });
   _settingsOpen = true;
   persist();
-  setImportStatus(keepPantry ? 'Tracks cleared — pantry kept. Paste the next JSON above when it\'s ready.' : 'Cleared. Paste the new week\'s JSON above when it\'s ready.', true);
+  setImportStatus(keepInputs ? 'Tracks cleared — pantry and want list kept. Paste the next JSON above when it\'s ready.' : 'Cleared. Paste the new week\'s JSON above when it\'s ready.', true);
 }
 
 // ============================================================================
@@ -709,6 +856,7 @@ var FB = (function(){
       savedAt: new Date().toISOString(),
       week: STATE.week,
       pantry: STATE.pantry,
+      wantList: STATE.wantList,
       tracks: STATE.tracks,
       history: STATE.history
     };
