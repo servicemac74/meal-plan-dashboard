@@ -196,7 +196,10 @@
     <div class="settings-row">
       <button class="btn primary" onclick="importWeek()">Load this week</button>
       <button class="btn" onclick="copyStateJson()">Copy current as JSON</button>
-      <button class="btn danger" onclick="startNewWeek()">Archive &amp; start new week</button>
+    </div>
+    <div class="settings-row">
+      <button class="btn danger" onclick="resetWeek(true)">Clear tracks, keep pantry</button>
+      <button class="btn danger" onclick="resetWeek(false)">Clear everything</button>
     </div>
     <div class="import-status" id="importStatus"></div>
   </div>
@@ -512,7 +515,7 @@ function renderTrackCard(id){
 }
 
 function renderHistory(){
-  if(!STATE.history.length) return '<div class="history-empty">No archived weeks yet — use "Archive &amp; start new week" once this week is reviewed.</div>';
+  if(!STATE.history.length) return '<div class="history-empty">No archived weeks yet — use "Clear tracks, keep pantry" or "Clear everything" once this week is reviewed.</div>';
   return STATE.history.map(function(h){
     var bits = TRACK_IDS.map(function(id){
       var ht = h.tracks && h.tracks[id];
@@ -620,9 +623,13 @@ function copyStateJson(){
 // not the full meal list — that stays the system of record in the vault's
 // Weekly menu log and the OneDrive Meal Plan Pipeline folder) into history,
 // then clears the slate for the next run's import. Caps history at
-// HISTORY_CAP entries, dropping the oldest.
-function startNewWeek(){
-  if(!confirm('Archive "'+STATE.week.label+'" and clear the slate for a new week?')) return;
+// HISTORY_CAP entries, dropping the oldest. `keepPantry` lets Chris iterate
+// on Ad Intake/Recipe Picker attempts against the same Pantry Check snapshot
+// without re-pasting it each time — the two buttons below are the only
+// difference between a full reset and a tracks-only reset.
+function resetWeek(keepPantry){
+  var verb = keepPantry ? 'Clear the tracks (keeping the pantry data) and start fresh?' : 'Clear everything, including the pantry data, and start fresh?';
+  if(!confirm(verb)) return;
   var snapshot = {
     weekLabel: STATE.week.label,
     dateRange: STATE.week.dateRange,
@@ -636,8 +643,8 @@ function startNewWeek(){
   STATE.history.unshift(snapshot);
   STATE.history = STATE.history.slice(0, HISTORY_CAP);
 
-  STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: 0 };
-  STATE.pantry = { capturedAt: "", items: [], candidates: [] };
+  STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: keepPantry ? STATE.week.phaseIndex : 0 };
+  if(!keepPantry) STATE.pantry = { capturedAt: "", items: [], candidates: [] };
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
     STATE.tracks[id] = normalizeTrack({label:label}, label);
@@ -646,7 +653,7 @@ function startNewWeek(){
   });
   _settingsOpen = true;
   persist();
-  setImportStatus('Archived. Paste the new week\'s JSON above when it\'s ready.', true);
+  setImportStatus(keepPantry ? 'Tracks cleared — pantry kept. Paste the next JSON above when it\'s ready.' : 'Cleared. Paste the new week\'s JSON above when it\'s ready.', true);
 }
 
 // ============================================================================

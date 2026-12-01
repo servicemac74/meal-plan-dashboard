@@ -90,11 +90,14 @@ STATE = {
 
 `phaseIndex` maps to `PHASE_NAMES` in `index.html`: `0` Pantry Check, `1` Ad Intake, `2` Item Picker, `3` Recipe Picker, `4` Cart Build + Prep Plan, `5` Order & Pickup / Follow-Up — same phase names the vault spec uses as of its 2026-11-30 terminology cleanup (see that doc's §0).
 
-"Archive & start new week" (in the gear-icon panel) snapshots each track's `status`/`weeksAhead` into `history` and clears the slate for the next import — it does **not** keep the day-by-day `rows`; those live permanently in the vault's Weekly menu log and the OneDrive folder, which this app treats as the real archive.
+The gear-icon panel has two reset buttons, both of which snapshot each track's `status`/`weeksAhead` into `history` (not the day-by-day `rows` — those live permanently in the vault's Weekly menu log and the OneDrive folder, which this app treats as the real archive) and clear the three track cards back to empty:
+
+- **"Clear tracks, keep pantry"** — resets `week`/`tracks` but leaves `STATE.pantry` and `week.phaseIndex` untouched. For iterating on Ad Intake/Recipe Picker attempts against the same Pantry Check snapshot without re-pasting it each time.
+- **"Clear everything"** — also wipes `pantry` and resets `phaseIndex` to `0` (Pantry Check). For an actual new week.
 
 ## Running and validating locally
 
-No build step — open `index.html` directly in a browser, or serve the folder with any static file server. To check a change didn't break anything: load the page, confirm the sync badge reaches "synced" (or "offline" with no console errors if there's no network), expand/collapse a track, approve/flag a track, paste a small test JSON into the import panel, and confirm "Archive & start new week" moves the current week into "Past weeks" and clears the tracks.
+No build step — open `index.html` directly in a browser, or serve the folder with any static file server. To check a change didn't break anything: load the page, confirm the sync badge reaches "synced" (or "offline" with no console errors if there's no network), expand/collapse a track, approve/flag a track, paste a small test JSON into the import panel, confirm "Clear tracks, keep pantry" moves the current week into "Past weeks" while leaving the Pantry Check card alone, and confirm "Clear everything" also clears it.
 
 ## Deployment
 
