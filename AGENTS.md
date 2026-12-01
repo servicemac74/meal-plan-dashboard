@@ -12,15 +12,16 @@ All of this is implemented in `index.html`; search for the function name to find
 4. **Firebase reads must go through `_fbArr()`** before being used as arrays (`rows`, `history`). Firebase's Realtime Database silently turns JS arrays into numeric-keyed objects on write; reading one back without normalizing breaks `.map()`/`.forEach()` the moment another device has written to it.
 5. **The `savedAt` timestamp guard (`_lastSavedAt`) is what stops a device from echoing its own write back to itself** as if it were a remote change. Don't remove it when touching the sync listener.
 6. **Firebase is additive, never required.** The app must still render and be usable from `localStorage` alone if the Firebase SDK fails to load or the network is down.
-7. **Any breaking change to the shape of `STATE`** (new field, renamed field, restructured nesting under `week`/`tracks`/`history`) requires, together, in the same change:
+7. **Any breaking change to the shape of `STATE`** (new field, renamed field, restructured nesting under `week`/`pantry`/`tracks`/`history`) requires, together, in the same change:
    - Bump `SCHEMA_VERSION` by 1.
-   - Extend `normalizeState()`/`normalizeTrack()` so older saved data — local or already in Firebase — gets the new field defaulted sanely instead of silently dropped or crashing a render that now expects it.
+   - Extend `normalizeState()`/`normalizeTrack()`/`normalizePantry()` so older saved data — local or already in Firebase — gets the new field defaulted sanely instead of silently dropped or crashing a render that now expects it.
    - Add a line to the version-history comment above `SCHEMA_VERSION` (add one if this is the first bump since the repo was created) explaining what changed and why.
 
    This is the mechanism that makes `showStaleBlock()` work: a client behind the saved schema version gets blocked from editing instead of silently overwriting newer data with an old-shaped payload. **Skipping the version bump is the one mistake in this codebase that causes real, hard-to-notice data loss.**
 8. **The track set is `dinner`/`lunch`/`personal` (`TRACK_IDS`) and the phase set is the 6 entries in `PHASE_NAMES`.** Both mirror the vault spec's §0 terminology table and §6 track list exactly. If the pipeline itself adds a track or renames a phase, update the vault spec first, then mirror the change here — not the reverse. Changing either array is a breaking change under rule 7 if it changes what a saved payload's `tracks`/`week.phaseIndex` keys mean.
-9. **`history` holds review outcomes, not meal content.** Don't be tempted to stuff the full day-by-day `rows` into a history entry "for completeness" — that duplicates the vault's Weekly menu log / OneDrive folder as the system of record and will drift from it. If deeper history is ever wanted, that's a deliberate scope decision for Chris to make, not a default.
-10. **No external API keys, no paid services.** This app has no dependency beyond the Firebase SDK (already configured, shared project) and GitHub Pages. Don't introduce one without Chris's explicit go-ahead.
+9. **`pantry` is read-only context, no approval gate.** Pantry Check has no status field in the pipeline spec (§3.2) — don't add Approve/Needs-changes to it; it exists so Chris has the inventory in front of him while reviewing the tracks below, nothing more.
+10. **`history` holds review outcomes, not meal content.** Don't be tempted to stuff the full day-by-day `rows` into a history entry "for completeness" — that duplicates the vault's Weekly menu log / OneDrive folder as the system of record and will drift from it. If deeper history is ever wanted, that's a deliberate scope decision for Chris to make, not a default.
+11. **No external API keys, no paid services.** This app has no dependency beyond the Firebase SDK (already configured, shared project) and GitHub Pages. Don't introduce one without Chris's explicit go-ahead.
 
 ## Workflow
 
@@ -31,8 +32,8 @@ All of this is implemented in `index.html`; search for the function name to find
 ## Access and publishing
 
 - **Editing permission** — being able to read and write files in the authoritative local checkout (`C:\Users\dad\Documents\GitHub\meal-plan-dashboard` on the machine this is normally edited from). This file can't grant that, only describe where the checkout is.
-- **Publishing authorization** — `git push` to `origin main`, which makes a change live (GitHub Pages deploys from `main` on every push). Editing local files doesn't publish anything by itself. Push once the change has been discussed and tested — not before, and not silently.
-- **Checking git auth without exposing credentials:** `git ls-remote origin` confirms read access. `git push --dry-run origin main` simulates a push, including the auth check, without sending anything.
+- **Publishing authorization** — `git push` to `origin master`, which makes a change live (GitHub Pages deploys from `master` on every push). Editing local files doesn't publish anything by itself. Push once the change has been discussed and tested — not before, and not silently.
+- **Checking git auth without exposing credentials:** `git ls-remote origin` confirms read access. `git push --dry-run origin master` simulates a push, including the auth check, without sending anything.
 - **Firebase** is the pre-existing shared `mcdonald-dashboard-01` project — this repo carries no Firebase CLI config (no `firebase.json`/`.firebaserc`) because nothing here deploys to it; `index.html` only talks to its Realtime Database over the client SDK at `sessions/meal-plan`. No Firebase CLI access is needed to edit or run this app.
 
 ## What's out of scope here

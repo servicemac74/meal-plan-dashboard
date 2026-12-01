@@ -9,42 +9,76 @@ If you are an AI coding assistant picking this repo up with no memory of prior s
 ## Architecture
 
 - **One file, no build step.** `index.html` is the entire app: HTML + CSS + vanilla JS inline.
-- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Three parts: `week` (label, date range, which of the 6 phases it's in), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record).
+- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Four parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record).
 - **Persistence is two-layer:** `localStorage` (works offline) and **Firebase Realtime Database** — the shared `mcdonald-dashboard-01` project (same one the MCD/Redhelm dashboards use), at path `sessions/meal-plan`. Reusing the shared project needed no Firebase console setup — its rules already open all of `sessions/` to read/write (the family-web-app pattern's default choice; see the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md` §D). Firebase is optional at the code level — the app still works from `localStorage` alone if the SDK fails to load or the network is down.
 - **Schema versioning guards against data loss**, same mechanism as the other apps on this pattern: every write tags the payload with `SCHEMA_VERSION`. A client that sees a saved version higher than it understands blocks all editing with a full-screen reload prompt instead of silently clobbering newer data.
 - **Hosting is GitHub Pages.** No `firebase.json`/`.firebaserc` in this repo — nothing here deploys Firebase config; it only talks to the already-configured shared project's Realtime Database over the client SDK.
 
 ## Feeding a new week in
 
-Three ways, same shape of data in all three:
+Any of `week`, `pantry`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
 
-1. **Paste JSON in the app.** Tap the gear icon (top right) → paste into the textarea → "Load this week." Only the tracks present in the pasted JSON are replaced; anything left out keeps whatever's already on screen.
+**On your phone:** tap the gear icon (top right) → paste JSON into the textarea → "Load this week."
+
+**On a desktop with the vault open:** either paste the same JSON into the app in a browser tab, or save it as a file in the vault's output location and have an assistant session (one with both file access and internet access — Claude Code, this repo's own maintainer session, not Codex alone) read it and push it to Firebase for you (see the REST method below). **There's no automatic "the app watches the vault folder" mechanism** — GitHub Pages serves a static file with no backend, and a vault file living on your local disk has no network path to Firebase on its own. Something with both kinds of access has to carry the data across; pasting into the app yourself is the zero-assistant way to do that.
+
+Three ways to actually get data in, same shape of data in all three:
+
+1. **Paste JSON in the app.** Described above.
 2. **Copy-then-hand-edit.** "Copy current as JSON" in the same panel gives a starting shape to edit by hand or regenerate from a pipeline run's output.
-3. **Direct REST push from a pipeline session** (Codex, Claude Code, or any assistant with the week's finished data) — no browser needed. The Realtime Database's rules are open, so a plain HTTP `PATCH` works:
+3. **Direct REST push from a session with internet access** (Claude Code, or any assistant that can make an HTTP call) — no browser needed. The Realtime Database's rules are open, so a plain HTTP `PATCH` works:
 
    ```
    PATCH https://mcdonald-dashboard-01-default-rtdb.firebaseio.com/sessions/meal-plan.json
    Content-Type: application/json
 
    {
-     "version": 1,
+     "version": 2,
      "savedAt": "2026-12-07T18:00:00.000Z",
-     "week": { "label": "Week 50", "dateRange": "Dec 7–13, 2026", "phaseIndex": 3 },
+     "pantry": { "capturedAt": "2026-12-07", "items": [ {"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""} ], "candidates": ["Chicken and rice bowls — uses: rice, chicken"] },
+     "week": { "label": "Week 50", "dateRange": "Dec 7–13, 2026", "phaseIndex": 0 },
      "tracks": {
        "dinner": { "summary": "...", "detail": "...", "rows": [ {"heading":"Mon","text":"...","meta":"~500 cal"} ] }
      }
    }
    ```
 
-   Use `PATCH`, not `PUT` — `PATCH` only touches the top-level keys you send (`week`, `tracks`), leaving `history` and any track you don't mention untouched. A raw REST push bypasses the in-app paste path's reset-on-import logic (`normalizeTrack()`'s status/note/include/weeksAhead reset only runs when JSON is pasted through the app's own Settings panel). So when pushing directly, set `"status": "proposed", "note": "", "include": true, "weeksAhead": 1` explicitly on every track object you send — otherwise a new run can silently inherit the previous week's "Approved" status.
+   Use `PATCH`, not `PUT` — `PATCH` only touches the top-level keys you send (`week`, `pantry`, `tracks`), leaving `history` and any track you don't mention untouched. A raw REST push bypasses the in-app paste path's reset-on-import logic (`normalizeTrack()`'s status/note/include/weeksAhead reset only runs when JSON is pasted through the app's own Settings panel). So when pushing a track directly, set `"status": "proposed", "note": "", "include": true, "weeksAhead": 1` explicitly — otherwise a new run can silently inherit the previous week's "Approved" status. (Pantry has no such reset to worry about — it's pure display data, no status field.)
 
    `savedAt` must be newer (ISO 8601, lexically greater) than whatever's already stored, or connected clients won't pick up the change until they reload.
+
+## Pantry Check format for Codex
+
+Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped like the `pantry` object above:
+
+```json
+{
+  "pantry": {
+    "capturedAt": "2026-12-07",
+    "items": [
+      {"location": "Pantry", "item": "Rice, white", "amount": "2 lb bag, ~3/4 full", "notes": ""},
+      {"location": "Fridge", "item": "Chicken thighs", "amount": "1.5 lb", "notes": "use by Dec 3"},
+      {"location": "Freezer", "item": "Ground turkey", "amount": "2 lb", "notes": ""}
+    ],
+    "candidates": [
+      "Chicken and rice bowls — uses: rice, chicken thighs",
+      "Turkey chili — uses: ground turkey"
+    ]
+  }
+}
+```
+
+- `location` is one of `Pantry` / `Fridge` / `Freezer` (the app groups the display by whatever string you use — extra locations work, they just get their own group).
+- `amount` is free text, not a strict number — don't force fake precision on an eyeballed kitchen count.
+- `notes` and `candidates` can be empty arrays/strings; nothing here is required beyond `items` and/or `candidates` having something in them (an all-empty `pantry` object is treated as "no data yet" and shows the empty-state message instead of a blank card).
+- This exact JSON — the whole `{"pantry": {...}}` object — is what pastes directly into the app's "Load this week" box. If you'd rather keep a copy in the vault too, save it as `week XX - pantry-check.json` in the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/` folder (same naming convention as every other weekly file there) — see "Where things live" below for how that file actually reaches the app.
 
 ## Data model reference
 
 ```
 STATE = {
   week:    { label, dateRange, phaseIndex },   // phaseIndex 0-5, see PHASE_NAMES in index.html
+  pantry:  { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
   tracks:  {
     dinner:   { label, status, summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead },
     lunch:    { ...same shape... },
@@ -64,12 +98,12 @@ No build step — open `index.html` directly in a browser, or serve the folder w
 
 ## Deployment
 
-`git push origin main` — GitHub Pages redeploys automatically within about a minute (Settings → Pages → Deploy from branch → `main` / root).
+`git push origin master` — GitHub Pages redeploys automatically within about a minute (Settings → Pages → Deploy from branch → `master` / root).
 
 ## Where things live
 
 - **This repo** — the dashboard's own code. Nothing else belongs here.
 - **The pipeline's actual rules, open questions, and phase/track definitions** — the vault, `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. If this app's phase names or track set ever needs to change, that doc changes first; this app follows it, not the other way around.
-- **Weekly run detail (full meal lists, grocery lists, prep plans)** — OneDrive, `Health Seeking/Meal Plan Pipeline/<year>/week XX - *`. This app's `history` only remembers review *outcomes* (approved/needs-changes, weeks-ahead), not the meals themselves.
+- **Weekly run detail (full meal lists, grocery lists, prep plans, and now Pantry Check's raw inventory)** — OneDrive, `Health Seeking/Meal Plan Pipeline/<year>/week XX - *`. This app's `history` only remembers review *outcomes* (approved/needs-changes, weeks-ahead), not the meals or pantry detail themselves. A `week XX - pantry-check.json` saved there doesn't reach this app by itself — paste its contents into the app directly, or have a session with internet access `PATCH` it in (see "Feeding a new week in").
 - **The cross-app location convention** (why this repo lives under `Documents\GitHub\`, how it relates to the other family apps) — the vault's `APP TEMPLATES - index.md`, "Where app code and outputs live."
 - **The reusable build pattern this app is built on** — the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md`. Don't copy that file into this repo (see its own §A.5) — read it in place.

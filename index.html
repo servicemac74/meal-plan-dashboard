@@ -81,6 +81,17 @@
     background:var(--paper); border:1px solid var(--line); border-radius:16px;
     padding:16px; margin-bottom:12px; display:flex; flex-direction:column; gap:10px;
   }
+  .pantry-card{ border-color:#D9CBAE; background:#FBF8F1; }
+  .pantry-meta{font-size:11px; color:var(--muted2);}
+  .pantry-group{margin-top:2px;}
+  .pantry-group-label{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--am); margin-bottom:4px;}
+  .pantry-item-row{display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:3px 0;}
+  .pantry-item-name{color:#3A3630;}
+  .pantry-item-amt{color:var(--muted2); text-align:right; white-space:nowrap;}
+  .pantry-item-notes{font-size:11px; color:var(--muted2); font-style:italic;}
+  .pantry-candidates{font-size:12px; color:#3A3630; margin-top:2px;}
+  .pantry-candidates li{margin-bottom:3px;}
+  .pantry-empty{font-size:12.5px; color:var(--muted2); font-style:italic;}
   .track-head{display:flex; align-items:center; justify-content:space-between; gap:8px;}
   .track-label{font-size:15px; font-weight:700;}
   .status-pill{font-size:10.5px; font-weight:700; padding:4px 10px; border-radius:999px; white-space:nowrap;}
@@ -180,8 +191,8 @@
 
   <div class="settings-panel" id="settingsPanel">
     <h3>Load this week's run</h3>
-    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code> + <code>tracks</code>. Replaces the tracks you include below; anything left out keeps its current data.</p>
-    <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":3},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
+    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
+    <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":0},"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
     <div class="settings-row">
       <button class="btn primary" onclick="importWeek()">Load this week</button>
       <button class="btn" onclick="copyStateJson()">Copy current as JSON</button>
@@ -190,6 +201,7 @@
     <div class="import-status" id="importStatus"></div>
   </div>
 
+  <div id="pantryRoot"></div>
   <div id="tracksRoot"></div>
 
   <div class="save-bar">
@@ -212,6 +224,7 @@
 // DATA MODEL
 // STATE = {
 //   week:    { label, dateRange, phaseIndex (0-5, see PHASE_NAMES) },
+//   pantry:  { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
 //   tracks:  { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
 //   history: [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ]
@@ -219,14 +232,19 @@
 // This dashboard reviews a run the Meal Plan Pipeline (a prompt-driven
 // process, not code — see the vault's meal-plan-pipeline spec) already
 // produced elsewhere. It never generates meals itself. A new week's data
-// arrives either by pasting JSON into the Settings panel, or by an LLM
-// session with vault/pantry access (Codex, Claude Code) writing straight to
-// Firebase via a REST PUT — see README.md "Feeding a new week in".
+// (including Pantry Check's raw inventory) arrives either by pasting JSON
+// into the Settings panel, or by an LLM session with vault/pantry access
+// (Codex, Claude Code) writing straight to Firebase via a REST PATCH — see
+// README.md "Feeding a new week in".
 // ============================================================================
 
 var PHASE_NAMES = ["Pantry Check", "Ad Intake", "Item Picker", "Recipe Picker", "Cart Build + Prep Plan", "Order & Pickup / Follow-Up"];
 var TRACK_IDS = ["dinner", "lunch", "personal"];
-var SCHEMA_VERSION = 1;
+// v1: week + tracks + history. v2 (2026-11-30): added STATE.pantry (the raw
+// Pantry Check inventory + candidate recipes) — older saved data has no
+// pantry field, so normalizeState()/normalizePantry() default it to an
+// empty, clearly-"not captured yet" state rather than crashing the render.
+var SCHEMA_VERSION = 2;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -239,6 +257,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){ ret
 function defaultState(){
   return {
     week: { label: "Week 49", dateRange: "Nov 30 – Dec 6, 2026", phaseIndex: 3 },
+    pantry: { capturedAt: "", items: [], candidates: [] },
     tracks: {
       dinner: {
         label: "Family Dinner", status: "proposed",
@@ -317,6 +336,17 @@ function normalizeTrack(t, fallbackLabel){
   };
 }
 
+function normalizePantry(p){
+  p = p || {};
+  return {
+    capturedAt: String(p.capturedAt || ""),
+    items: _fbArr(p.items).map(function(i){
+      return { location: String(i.location || ""), item: String(i.item || ""), amount: String(i.amount || ""), notes: String(i.notes || "") };
+    }),
+    candidates: _fbArr(p.candidates).map(function(c){ return String(c || ""); })
+  };
+}
+
 function normalizeState(data){
   data = data || {};
   var seed = defaultState();
@@ -330,6 +360,7 @@ function normalizeState(data){
       dateRange: String((data.week && data.week.dateRange) || seed.week.dateRange),
       phaseIndex: (data.week && typeof data.week.phaseIndex === "number") ? Math.max(0, Math.min(5, data.week.phaseIndex)) : 0
     },
+    pantry: normalizePantry(data.pantry),
     tracks: tracks,
     history: _fbArr(data.history).slice(0, HISTORY_CAP)
   };
@@ -377,9 +408,65 @@ function render(){
 
   document.getElementById('settingsPanel').classList.toggle('on', _settingsOpen);
 
+  document.getElementById('pantryRoot').innerHTML = renderPantryCard();
   document.getElementById('tracksRoot').innerHTML = TRACK_IDS.map(renderTrackCard).join('');
   document.getElementById('historyRoot').innerHTML = renderHistory();
 }
+
+// Pantry Check has no approval gate in the pipeline (see the vault spec
+// §3.2) — it's reference context for reviewing the tracks below, not
+// something Chris approves/flags here. Read-only display, same expand
+// pattern as the track cards.
+var _pantryExpanded = false;
+function renderPantryCard(){
+  var p = STATE.pantry;
+  var hasData = p.items.length > 0 || p.candidates.length > 0;
+  if(!hasData){
+    return '<div class="track-card pantry-card">' +
+      '<div class="track-head"><div class="track-label">Pantry Check</div></div>' +
+      '<div class="pantry-empty">No pantry data loaded yet for this week — paste Codex\'s export in the gear-icon panel above.</div>' +
+    '</div>';
+  }
+  var groups = {};
+  var order = [];
+  p.items.forEach(function(i){
+    var loc = i.location || "Other";
+    if(!groups[loc]){ groups[loc] = []; order.push(loc); }
+    groups[loc].push(i);
+  });
+  var groupsHtml = order.map(function(loc){
+    return '<div class="pantry-group">' +
+      '<div class="pantry-group-label">'+esc(loc)+'</div>' +
+      groups[loc].map(function(i){
+        return '<div class="pantry-item-row">' +
+          '<div class="pantry-item-name">'+esc(i.item)+(i.notes ? ' <span class="pantry-item-notes">— '+esc(i.notes)+'</span>' : '')+'</div>' +
+          '<div class="pantry-item-amt">'+esc(i.amount)+'</div>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+  }).join('');
+  var candidatesHtml = p.candidates.length ?
+    '<div class="pantry-candidates"><strong>Candidate recipes from what\'s on hand:</strong><ul style="margin:4px 0 0; padding-left:18px;">' +
+      p.candidates.map(function(c){ return '<li>'+esc(c)+'</li>'; }).join('') +
+    '</ul></div>' : '';
+
+  return '' +
+  '<div class="track-card pantry-card">' +
+    '<div class="track-head">' +
+      '<div class="track-label">Pantry Check</div>' +
+      (p.capturedAt ? '<div class="pantry-meta">captured '+esc(p.capturedAt)+'</div>' : '') +
+    '</div>' +
+    (p.items.length ? (
+      '<button class="expand-btn" onclick="togglePantryExpand()">' +
+        '<span>'+(_pantryExpanded ? "Hide inventory" : ("View "+p.items.length+" item"+(p.items.length===1?"":"s")))+'</span>' +
+        '<span style="font-size:10px;">'+(_pantryExpanded?"&#9652;":"&#9662;")+'</span>' +
+      '</button>' +
+      (_pantryExpanded ? '<div class="track-rows">'+groupsHtml+'</div>' : '')
+    ) : '') +
+    candidatesHtml +
+  '</div>';
+}
+function togglePantryExpand(){ _pantryExpanded = !_pantryExpanded; render(); }
 
 function renderTrackCard(id){
   var t = STATE.tracks[id];
@@ -497,22 +584,26 @@ function importWeek(){
     STATE.week.dateRange = String(data.week.dateRange || STATE.week.dateRange);
     if(typeof data.week.phaseIndex === "number") STATE.week.phaseIndex = Math.max(0, Math.min(5, data.week.phaseIndex));
   }
-  var loadedTracks = [];
+  var loaded = [];
+  if(data.pantry){
+    STATE.pantry = normalizePantry(data.pantry);
+    loaded.push('pantry');
+  }
   TRACK_IDS.forEach(function(id){
     var incoming = data.tracks && data.tracks[id];
     if(!incoming) return;
     var label = STATE.tracks[id].label;
     STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", note: "", include: true, weeksAhead: 1}), label);
-    loadedTracks.push(id);
+    loaded.push(id);
   });
-  if(!loadedTracks.length){ setImportStatus('No matching tracks found (expected "dinner", "lunch", and/or "personal" under "tracks").', false); return; }
+  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
   persist();
-  setImportStatus('Loaded: ' + loadedTracks.join(', ') + '. Close this panel to review.', true);
+  setImportStatus('Loaded: ' + loaded.join(', ') + '. Close this panel to review.', true);
   document.getElementById('importBox').value = '';
 }
 
 function copyStateJson(){
-  var payload = { week: STATE.week, tracks: {} };
+  var payload = { week: STATE.week, pantry: STATE.pantry, tracks: {} };
   TRACK_IDS.forEach(function(id){
     var t = STATE.tracks[id];
     payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
@@ -546,6 +637,7 @@ function startNewWeek(){
   STATE.history = STATE.history.slice(0, HISTORY_CAP);
 
   STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: 0 };
+  STATE.pantry = { capturedAt: "", items: [], candidates: [] };
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
     STATE.tracks[id] = normalizeTrack({label:label}, label);
@@ -609,6 +701,7 @@ var FB = (function(){
       version: SCHEMA_VERSION,
       savedAt: new Date().toISOString(),
       week: STATE.week,
+      pantry: STATE.pantry,
       tracks: STATE.tracks,
       history: STATE.history
     };
