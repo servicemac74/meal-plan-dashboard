@@ -42,14 +42,14 @@ Three ways to actually get data in, same shape of data in all three:
 
 1. **Paste JSON in the app.** Described above.
 2. **Copy-then-hand-edit.** "Copy current as JSON" in the same panel gives a starting shape to edit by hand or regenerate from a pipeline run's output.
-3. **Direct REST push from a session with internet access** (Claude Code, or any assistant that can make an HTTP call) — no browser needed. The Realtime Database's rules are open, so a plain HTTP `PATCH` works:
+3. **Direct REST push from a session with internet access** (Claude Code, or any assistant that can make an HTTP call) — no browser, no app, no copy-paste. This is the path for "I talked it through with my LLM, it drafted the JSON, now get it into Firebase" — the app never has to be open for this to work; it just renders whatever is in `sessions/meal-plan` the next time someone looks at it. The Realtime Database's rules are open, so a plain HTTP `PATCH` works:
 
    ```
    PATCH https://mcdonald-dashboard-01-default-rtdb.firebaseio.com/sessions/meal-plan.json
    Content-Type: application/json
 
    {
-     "version": 2,
+     "version": 6,
      "savedAt": "2026-12-07T18:00:00.000Z",
      "pantry": { "capturedAt": "2026-12-07", "items": [ {"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""} ], "candidates": ["Chicken and rice bowls — uses: rice, chicken"] },
      "week": { "label": "Week 50", "dateRange": "Dec 7–13, 2026", "phaseIndex": 0 },
@@ -59,7 +59,9 @@ Three ways to actually get data in, same shape of data in all three:
    }
    ```
 
-   Use `PATCH`, not `PUT` — `PATCH` only touches the top-level keys you send (`week`, `pantry`, `tracks`), leaving `history` and any track you don't mention untouched. A raw REST push bypasses the in-app paste path's reset-on-import logic (`normalizeTrack()`'s status/note/include/weeksAhead reset only runs when JSON is pasted through the app's own Settings panel). So when pushing a track directly, set `"status": "proposed", "note": "", "include": true, "weeksAhead": 1` explicitly — otherwise a new run can silently inherit the previous week's "Approved" status. (Pantry has no such reset to worry about — it's pure display data, no status field.)
+   Use `PATCH`, not `PUT` — `PATCH` only touches the top-level keys you send, leaving `history`, `weeks`, and any field you don't mention untouched. Any of `week`/`pantry`/`wantList`/`adIntake`/`orderPickup`/`tracks` can go in the same push, same shapes documented above — this isn't limited to the fields in the example. `version` should match the real deployed `SCHEMA_VERSION` (check the top of `index.html`'s `<script>` block) — pushing a *higher* number than the deployed code understands triggers the stale-data block on every client; pushing a lower or matching one is always safe, since `normalizeState()` backfills anything missing. A raw REST push bypasses the in-app paste path's reset-on-import logic (`normalizeTrack()`'s status/note/include/weeksAhead reset only runs when JSON is pasted through the app's own Settings panel). So when pushing a track directly, set `"status": "proposed", "note": "", "include": true, "weeksAhead": 1` explicitly — otherwise a new run can silently inherit the previous week's "Approved" status. (Pantry has no such reset to worry about — it's pure display data, no status field.)
+
+   **Which assistant can actually do this:** needs internet access to make the HTTP call itself, not just file/vault access. Claude Code sessions (like the one maintaining this repo) can — they have a shell and can `curl`/`Invoke-RestMethod` directly. **Codex's verified capability is browser-tab-driving** (Process.md, confirmed 2026-12-01) — whether its `exec` sandbox can also make an arbitrary outbound HTTPS call hasn't been tested; don't assume it can until that's checked.
 
    `savedAt` must be newer (ISO 8601, lexically greater) than whatever's already stored, or connected clients won't pick up the change until they reload.
 
