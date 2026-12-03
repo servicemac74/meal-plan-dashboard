@@ -252,7 +252,7 @@
 // ============================================================================
 // DATA MODEL
 // STATE = {
-//   week:     { label, dateRange, phaseIndex (0-5, see PHASE_NAMES) },
+//   week:     { label, dateRange, phaseIndex (0-6, see PHASE_NAMES) },
 //   pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
 //   wantList: { capturedAt, items:[{item,category,notes}] } — an alternative
 //             Ad Intake input for a week with no Kroger ad; raw, uncategorized
@@ -295,7 +295,7 @@
 // README.md "Feeding a new week in".
 // ============================================================================
 
-var PHASE_NAMES = ["Pantry Check", "Ad Intake", "Item Picker", "Recipe Picker", "Cart Build + Prep Plan", "Order & Pickup / Follow-Up"];
+var PHASE_NAMES = ["Pantry Check", "Ad Intake", "Item Picker", "Recipe Picker", "Meal Visualizers", "Cart Build + Prep Plan", "Order & Pickup / Follow-Up"];
 var TRACK_IDS = ["dinner", "lunch", "personal"];
 // v1: week + tracks + history. v2 (2026-11-30): added STATE.pantry (the raw
 // Pantry Check inventory + candidate recipes) — older saved data has no
@@ -313,7 +313,21 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // follow-up needed?) — a glance-able summary, not a duplicate of the
 // Grocery pickup log's full per-ingredient record, which stays the real
 // record for that phase (see Process.md's "Alpha purchasing checkpoints").
-var SCHEMA_VERSION = 6;
+// v7 (2026-12-03): inserted "Meal Visualizers" into PHASE_NAMES at index 4
+// (between Recipe Picker and Cart Build + Prep Plan), per the vault spec's
+// §0 terminology table — it already existed as a parallel pipeline output
+// (§3.x) but now also gets its own step in the dashboard's phase tracker.
+// This RENUMBERS old phaseIndex 4/5 ("Cart Build + Prep Plan"/"Order &
+// Pickup / Follow-Up") to 5/6 — not just an additive field, so stored
+// phaseIndex values from before this version mean something different now.
+// No generic auto-migration in normalizeState(): loadLocal()'s raw
+// localStorage blob carries no version field to key that decision on (only
+// the Firebase payload does), so the one real live record was corrected by
+// hand via a direct REST GET+PATCH at the same time this shipped, same
+// precedent as the 2026-12-01 manual savedAt fix (see the vault spec's
+// Captured log). If you ever find a stray phaseIndex 4/5 that predates
+// 2026-12-03, it's almost certainly still using the OLD meaning.
+var SCHEMA_VERSION = 7;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -532,7 +546,7 @@ function normalizeWeekMeta(w, seed){
   return {
     label: String((w && w.label) || seed.label),
     dateRange: String((w && w.dateRange) || seed.dateRange),
-    phaseIndex: (w && typeof w.phaseIndex === "number") ? Math.max(0, Math.min(5, w.phaseIndex)) : 0
+    phaseIndex: (w && typeof w.phaseIndex === "number") ? Math.max(0, Math.min(6, w.phaseIndex)) : 0
   };
 }
 function normalizeWeekEntry(w, seed){
@@ -721,8 +735,10 @@ function importHintForPhase(idx){
     placeholder: '{"week":{"phaseIndex":3}}' };
   if(idx === 3) return { text: "You're on Recipe Picker — paste a tracks object (dinner/lunch/personal, each with summary/detail/rows).",
     placeholder: '{"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}' };
-  if(idx === 4) return { text: "Cart Build + Prep Plan has no structured data here — that detail lives in the OneDrive weekly folder.",
+  if(idx === 4) return { text: "Meal Visualizers has no structured data here — the printed organizers themselves live in the vault's weekly folder (see the meal-plan-pipeline spec, §3.x). Paste {\"week\":{\"phaseIndex\":5}} to move on, or use the dot stepper above.",
     placeholder: '{"week":{"phaseIndex":5}}' };
+  if(idx === 5) return { text: "Cart Build + Prep Plan has no structured data here — that detail lives in the OneDrive weekly folder.",
+    placeholder: '{"week":{"phaseIndex":6}}' };
   return { text: "You're on Order & Pickup / Follow-Up — paste orderPickup with whichever checkpoints are known.",
     placeholder: '{"orderPickup":{"orderPlacedAt":"2026-12-07","pickupDate":"Dec 9, 4pm","pickupVerifiedAt":"","followUpNeeded":false,"note":""}}' };
 }
@@ -732,7 +748,8 @@ function importHintForPhase(idx){
 // Chris's request: pantry review should look different from Ad Intake,
 // which should look different from everything else). Phases with no real
 // data model yet (1/2/4/5) still get a minimal one-line status card rather
-// than nothing, per Chris's call.
+// than nothing, per Chris's call. (Index 4 is now Meal Visualizers, added
+// 2026-12-03 — old indices 4/5 shifted to 5/6; see SCHEMA_VERSION v7.)
 function renderPhaseBody(){
   if(weekIsEmpty()) return renderStatusCard(STATE.week.label, "Everything's empty — no pantry, Ad Intake, or recipe data for this week yet.");
   var idx = STATE.week.phaseIndex;
@@ -748,10 +765,13 @@ function renderPhaseBody(){
     return renderStatusCard('Item Picker', "Printed and sent out — waiting on the family's marked-up sheet back.");
   }
   if(idx === 3) return TRACK_IDS.map(renderTrackCard).join(''); // Recipe Picker
-  if(idx === 4){ // Cart Build + Prep Plan
+  if(idx === 4){ // Meal Visualizers
+    return renderStatusCard('Meal Visualizers', "Printed weekly organizers, built once recipes are approved — lives in the vault's weekly folder (meal-plan-pipeline spec §3.x), not here.");
+  }
+  if(idx === 5){ // Cart Build + Prep Plan
     return renderStatusCard('Cart Build + Prep Plan', "Happens in the Kroger/Samsung Food browser session — cart and prep plan detail live in the OneDrive weekly folder.");
   }
-  return renderOrderPickupCard(); // idx === 5
+  return renderOrderPickupCard(); // idx === 6
 }
 
 // Order & Pickup / Follow-Up — a small checkpoint checklist (added
@@ -787,8 +807,8 @@ function renderStatusCard(title, text){
 
 // Small, non-loud "what isn't ready yet" cue (Chris's call, 2026-12-02):
 // never gates the Advance button, just a muted line under the phase name.
-// Phases with nothing meaningful to count (Item Picker, Cart Build) return
-// '' and the line just doesn't show.
+// Phases with nothing meaningful to count (Item Picker, Meal Visualizers,
+// Cart Build) return '' and the line just doesn't show.
 function computeReadiness(){
   if(weekIsEmpty()) return ''; // the empty-state card already says everything's empty
   var idx = STATE.week.phaseIndex;
@@ -805,7 +825,7 @@ function computeReadiness(){
     var n = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status === 'approved'; }).length;
     return n + ' of ' + TRACK_IDS.length + ' tracks approved';
   }
-  if(idx === 5){
+  if(idx === 6){
     var o = STATE.orderPickup;
     var n = [o.orderPlacedAt, o.pickupDate, o.pickupVerifiedAt].filter(Boolean).length;
     return n + ' of 3 checkpoints logged' + (o.followUpNeeded ? ' — follow-up needed' : '');
@@ -1025,7 +1045,7 @@ function importWeek(){
     applyIncomingWeekIdentity(incomingWeek); // files the outgoing week first if this is a different one
     STATE.week.label = incomingWeek.label;
     STATE.week.dateRange = incomingWeek.dateRange;
-    if(typeof data.week.phaseIndex === "number") STATE.week.phaseIndex = Math.max(0, Math.min(5, data.week.phaseIndex));
+    if(typeof data.week.phaseIndex === "number") STATE.week.phaseIndex = Math.max(0, Math.min(6, data.week.phaseIndex));
   }
   var loaded = [];
   if(data.pantry){

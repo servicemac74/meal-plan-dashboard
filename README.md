@@ -1,6 +1,6 @@
 # meal-plan-dashboard
 
-A phone-friendly review dashboard for the McDonald family's Meal Plan Pipeline — Pantry Check → Ad Intake → Item Picker → Recipe Picker → Cart Build + Prep Plan → Order & Pickup / Follow-Up. Live at **https://servicemac74.github.io/meal-plan-dashboard/**.
+A phone-friendly review dashboard for the McDonald family's Meal Plan Pipeline — Pantry Check → Ad Intake → Item Picker → Recipe Picker → Meal Visualizers → Cart Build + Prep Plan → Order & Pickup / Follow-Up. Live at **https://servicemac74.github.io/meal-plan-dashboard/**.
 
 **This app does not generate meal plans.** The pipeline itself is a prompt-driven process (Codex or Claude sessions with vault/pantry access) documented in the Obsidian vault at `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. This app is purely the review layer on top of that: it shows which phase a run is in, lets Chris approve or flag each of the three Recipe Picker tracks (Family Dinner, Kids' Lunch, Personal Plan), leave notes, and set next-run scope (include / weeks ahead) — all from a phone, instead of reading a long chat transcript.
 
@@ -49,7 +49,7 @@ Three ways to actually get data in, same shape of data in all three:
    Content-Type: application/json
 
    {
-     "version": 6,
+     "version": 7,
      "savedAt": "2026-12-07T18:00:00.000Z",
      "pantry": { "capturedAt": "2026-12-07", "items": [ {"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""} ], "candidates": ["Chicken and rice bowls — uses: rice, chicken"] },
      "week": { "label": "Week 50", "dateRange": "Dec 7–13, 2026", "phaseIndex": 0 },
@@ -127,7 +127,7 @@ Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped 
 
 ```
 STATE = {
-  week:     { label, dateRange, phaseIndex },   // phaseIndex 0-5, see PHASE_NAMES in index.html
+  week:     { label, dateRange, phaseIndex },   // phaseIndex 0-6, see PHASE_NAMES in index.html
   pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
   wantList: { capturedAt, items:[{item,category,notes}] },
   adIntake: { capturedAt, items:[{item,category,notes}] },   // the curated ad itself — see "Ad Intake format"
@@ -143,7 +143,7 @@ STATE = {
 }
 ```
 
-`phaseIndex` maps to `PHASE_NAMES` in `index.html`: `0` Pantry Check, `1` Ad Intake, `2` Item Picker, `3` Recipe Picker, `4` Cart Build + Prep Plan, `5` Order & Pickup / Follow-Up — same phase names the vault spec uses as of its 2026-11-30 terminology cleanup (see that doc's §0).
+`phaseIndex` maps to `PHASE_NAMES` in `index.html`: `0` Pantry Check, `1` Ad Intake, `2` Item Picker, `3` Recipe Picker, `4` Meal Visualizers, `5` Cart Build + Prep Plan, `6` Order & Pickup / Follow-Up — same phase names the vault spec uses as of its 2026-11-30 terminology cleanup (see that doc's §0). Meal Visualizers was inserted at index 4 on 2026-12-03, which renumbered what used to be `4`/`5` to `5`/`6` — see SCHEMA_VERSION v7's comment in `index.html` if you're holding onto an old `phaseIndex` value from before that date.
 
 **The main page's body is phase-specific (added 2026-12-02), not a fixed list of cards:** `renderPhaseBody()` shows the pantry card for Pantry Check, the want-list card (or a one-line status if there's no want list) for Ad Intake, a one-line status card for Item Picker/Cart Build + Prep Plan/Order & Pickup, and the three track cards only for Recipe Picker — that's the only phase they ever applied to anyway. A small muted line under the phase name (`computeReadiness()`) says what isn't ready yet (e.g. "2 of 3 tracks approved") without ever disabling anything. An `Advance → <next phase>` button is always clickable — advancing is never gated on approval state, per Chris's call (2026-12-02): plan ahead, don't force a sequence.
 
