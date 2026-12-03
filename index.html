@@ -25,6 +25,12 @@
   }
   .header-row{display:flex; align-items:flex-start; justify-content:space-between; gap:10px;}
   .eyebrow{font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--accent);}
+  .week-nav{display:flex; align-items:center; gap:6px;}
+  .week-arrow{
+    flex:none; border:1px solid var(--line); background:var(--paper); color:var(--muted);
+    border-radius:8px; width:24px; height:24px; font-size:14px; line-height:1; cursor:pointer;
+  }
+  .week-arrow:disabled{opacity:.3; cursor:default;}
   h1{margin:2px 0 2px; font-size:19px;}
   .sub{color:var(--muted); font-size:12px;}
   .gear-btn{
@@ -53,7 +59,10 @@
   .phase-circle.current{color:var(--accent); border-color:var(--accent);}
   .phase-line{flex:1 1 6px; height:2px; background:var(--line);}
   .phase-line.done{background:var(--accent);}
-  .phase-name{font-size:14.5px; font-weight:700; color:var(--accent); margin-bottom:16px;}
+  .phase-name{font-size:14.5px; font-weight:700; color:var(--accent); margin-bottom:2px;}
+  .phase-readiness{font-size:11px; color:var(--muted2); margin-bottom:14px;}
+  .advance-row{margin:-6px 0 16px;}
+  .advance-btn{width:100%; text-align:center;}
 
   .settings-panel{
     background:var(--paper); border:1px solid var(--line); border-radius:12px;
@@ -175,7 +184,11 @@
   <div class="header-row">
     <div>
       <div class="eyebrow">Meal Plan</div>
-      <h1 id="weekTitle">Week —</h1>
+      <div class="week-nav">
+        <button class="week-arrow" id="weekPrev" onclick="goToWeek(-1)" aria-label="Previous week">&lsaquo;</button>
+        <h1 id="weekTitle">Week —</h1>
+        <button class="week-arrow" id="weekNext" onclick="goToWeek(1)" aria-label="Next week">&rsaquo;</button>
+      </div>
       <div class="sub" id="weekSub">&nbsp;</div>
     </div>
     <button class="gear-btn" onclick="toggleSettings()" title="Load a new week / view history">&#9881;</button>
@@ -188,6 +201,7 @@
 <main>
   <div class="phase-row" id="phaseRow"></div>
   <div class="phase-name" id="phaseName"></div>
+  <div class="phase-readiness" id="phaseReadiness"></div>
 
   <div class="settings-panel" id="settingsPanel">
     <h3>Load this week's run</h3>
@@ -214,9 +228,8 @@
     </div>
   </div>
 
-  <div id="pantryRoot"></div>
-  <div id="wantListRoot"></div>
-  <div id="tracksRoot"></div>
+  <div id="phaseBodyRoot"></div>
+  <div class="advance-row" id="advanceRoot"></div>
 
   <div class="save-bar">
     <button class="btn primary" onclick="manualSave()">Save review</button>
@@ -244,8 +257,23 @@
 //             by default (categorizing is Ad Intake's job, same as with an ad).
 //   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
-//   history:  [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ]
+//   history:  [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ],
+//   weeks:    { <weekId>: { week, pantry, wantList, tracks } } — every week ever
+//             filed, keyed by a computed id (ISO year-week, e.g. "2026-W49"),
+//             INCLUDING whichever one the top-level week/pantry/wantList/tracks
+//             fields above currently mirror. currentWeekId says which one that is.
+//   currentWeekId: string — which key of `weeks` the flat fields above mirror.
 // }
+// Added 2026-12-02 (multi-week navigation): the top-level week/pantry/
+// wantList/tracks fields are kept EXACTLY as before on purpose — they are
+// the external contract Codex/scripts PATCH and GET (see README.md). They
+// now always represent "whichever week is on screen"; `weeks`/currentWeekId
+// are purely additive bookkeeping this app uses to remember every week it
+// has seen so Chris can page `‹ ›` between them, plan ahead, and come back.
+// Every existing render/mutation function still reads/writes the flat
+// fields unchanged — persist() is the only place that mirrors them into
+// `weeks[currentWeekId]` after every save.
+//
 // This dashboard reviews a run the Meal Plan Pipeline (a prompt-driven
 // process, not code — see the vault's meal-plan-pipeline spec) already
 // produced elsewhere. It never generates meals itself. A new week's data
@@ -263,12 +291,55 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // empty, clearly-"not captured yet" state rather than crashing the render.
 // v3 (2026-11-30): added STATE.wantList (an alternative Ad Intake input for
 // a week with no Kroger ad) — same defaulting approach via normalizeWantList().
-var SCHEMA_VERSION = 3;
+// v4 (2026-12-02): added STATE.weeks + STATE.currentWeekId (multi-week
+// navigation) — purely additive, see the DATA MODEL comment above.
+var SCHEMA_VERSION = 4;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
 function uid(prefix){ return prefix + "-" + (++_counter) + "-" + Date.now(); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+// ============================================================================
+// WEEK IDENTITY — derives a stable, sortable id ("2026-W49") from a week's
+// dateRange, so the switcher can order weeks chronologically regardless of
+// what order they were entered in. Reuses the same "parse the first date,
+// everything else is an offset" approach as the vault's Meal Visualizers
+// date-header formula, for consistency.
+// ============================================================================
+var MONTH_ABBR = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+function parseFirstDate(dateRange){
+  var s = String(dateRange||'');
+  var m = s.match(/([A-Za-z]{3,9})\.?\s+(\d{1,2})/);
+  if(!m) return null;
+  var mon = MONTH_ABBR[m[1].slice(0,3).toLowerCase()];
+  if(mon === undefined) return null;
+  var day = parseInt(m[2],10);
+  var ym = s.match(/(\d{4})/);
+  var year = ym ? parseInt(ym[1],10) : new Date().getFullYear();
+  var d = new Date(year, mon, day);
+  return isNaN(d.getTime()) ? null : d;
+}
+function isoWeekInfo(d){
+  var dt = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  var dayNum = (dt.getUTCDay() + 6) % 7; // Mon=0..Sun=6
+  dt.setUTCDate(dt.getUTCDate() - dayNum + 3); // nearest Thursday
+  var firstThursday = new Date(Date.UTC(dt.getUTCFullYear(), 0, 4));
+  var firstDayNum = (firstThursday.getUTCDay() + 6) % 7;
+  firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDayNum + 3);
+  var week = 1 + Math.round((dt - firstThursday) / (7*24*3600*1000));
+  return { year: dt.getUTCFullYear(), week: week };
+}
+function computeWeekId(week){
+  var d = parseFirstDate(week && week.dateRange);
+  if(d){
+    var iso = isoWeekInfo(d);
+    return iso.year + '-W' + (iso.week<10?'0':'') + iso.week;
+  }
+  // No parseable date (e.g. the blank "Week —" placeholder) — fall back to
+  // a slug of the label so there's still a stable, distinct key.
+  return 'lbl-' + String((week&&week.label)||'week').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+}
 
 // The real first run — WK49, 2026-11-30 — confirmed 5 dinner servings
 // (3 adults + 2 of 3 kids) and ~2,000 kcal/day for Personal Plan, per the
@@ -378,23 +449,47 @@ function normalizeWantList(w){
   };
 }
 
+function normalizeWeekMeta(w, seed){
+  return {
+    label: String((w && w.label) || seed.label),
+    dateRange: String((w && w.dateRange) || seed.dateRange),
+    phaseIndex: (w && typeof w.phaseIndex === "number") ? Math.max(0, Math.min(5, w.phaseIndex)) : 0
+  };
+}
+function normalizeWeekEntry(w, seed){
+  w = w || {};
+  var tracks = {};
+  TRACK_IDS.forEach(function(id){ tracks[id] = normalizeTrack((w.tracks || {})[id], seed.tracks[id].label); });
+  return {
+    week: normalizeWeekMeta(w.week, seed.week),
+    pantry: normalizePantry(w.pantry),
+    wantList: normalizeWantList(w.wantList),
+    tracks: tracks
+  };
+}
+function normalizeWeeksTable(raw, seed){
+  var out = {};
+  if(raw && typeof raw === 'object'){
+    Object.keys(raw).forEach(function(id){ out[id] = normalizeWeekEntry(raw[id], seed); });
+  }
+  return out;
+}
+
 function normalizeState(data){
   data = data || {};
   var seed = defaultState();
-  var tracks = {};
-  TRACK_IDS.forEach(function(id){
-    tracks[id] = normalizeTrack((data.tracks || {})[id], seed.tracks[id].label);
-  });
+  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, tracks:data.tracks}, seed);
+  var weeksTable = normalizeWeeksTable(data.weeks, seed);
+  var currentWeekId = String(data.currentWeekId || computeWeekId(active.week));
+  weeksTable[currentWeekId] = active; // the active slate is always also filed
   return {
-    week: {
-      label: String((data.week && data.week.label) || seed.week.label),
-      dateRange: String((data.week && data.week.dateRange) || seed.week.dateRange),
-      phaseIndex: (data.week && typeof data.week.phaseIndex === "number") ? Math.max(0, Math.min(5, data.week.phaseIndex)) : 0
-    },
-    pantry: normalizePantry(data.pantry),
-    wantList: normalizeWantList(data.wantList),
-    tracks: tracks,
-    history: _fbArr(data.history).slice(0, HISTORY_CAP)
+    week: active.week,
+    pantry: active.pantry,
+    wantList: active.wantList,
+    tracks: active.tracks,
+    history: _fbArr(data.history).slice(0, HISTORY_CAP),
+    weeks: weeksTable,
+    currentWeekId: currentWeekId
   };
 }
 
@@ -412,11 +507,65 @@ function saveLocal(){
   try{ localStorage.setItem(LS_KEY, JSON.stringify(STATE)); }catch(e){}
 }
 
-STATE = loadLocal() || defaultState();
+STATE = loadLocal() || normalizeState(defaultState());
 
 // Per-track "meals expanded" is display state only, never synced.
 var _expanded = { dinner: true, lunch: false, personal: false };
 var _settingsOpen = false;
+
+// ============================================================================
+// MULTI-WEEK TABLE — STATE.weeks/currentWeekId bookkeeping. See the DATA
+// MODEL comment above. `syncActiveIntoWeeksTable` keeps the CURRENT slot's
+// content in sync on every save; it never changes which slot is active.
+// `applyIncomingWeekIdentity` is the one that decides whether incoming
+// week.label/dateRange describes the SAME week (just update in place) or a
+// DIFFERENT one (file the outgoing week fully, then start the new one from
+// a blank slate before the caller applies whatever data came with it).
+// ============================================================================
+function currentFlatSnapshot(){
+  // Deep clone — STATE.weeks[id] must be an independent copy, not a live
+  // reference to STATE.tracks/pantry/wantList, or later blanking/editing
+  // the active week (e.g. applyIncomingWeekIdentity) silently corrupts
+  // whatever was just "filed" under the outgoing week's id too.
+  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, tracks: STATE.tracks }));
+}
+function syncActiveIntoWeeksTable(){
+  var id = STATE.currentWeekId || computeWeekId(STATE.week);
+  STATE.currentWeekId = id;
+  STATE.weeks = STATE.weeks || {};
+  STATE.weeks[id] = currentFlatSnapshot();
+}
+function sortedWeekIds(){ return Object.keys(STATE.weeks || {}).sort(); }
+function loadWeekIntoFlat(id){
+  var w = STATE.weeks[id];
+  if(!w) return false;
+  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.tracks = w.tracks;
+  STATE.currentWeekId = id;
+  return true;
+}
+function goToWeek(delta){
+  syncActiveIntoWeeksTable(); // save what's on screen before leaving it
+  var ids = sortedWeekIds();
+  var i = ids.indexOf(STATE.currentWeekId);
+  var j = i + delta;
+  if(i === -1 || j < 0 || j >= ids.length) return; // already at an end
+  loadWeekIntoFlat(ids[j]);
+  persist();
+}
+function applyIncomingWeekIdentity(newWeekMeta){
+  var newId = computeWeekId(newWeekMeta);
+  if(STATE.currentWeekId && newId !== STATE.currentWeekId){
+    syncActiveIntoWeeksTable(); // file the outgoing week fully, under its own id
+    STATE.pantry = { capturedAt: "", items: [], candidates: [] };
+    STATE.wantList = { capturedAt: "", items: [] };
+    TRACK_IDS.forEach(function(id){
+      var label = STATE.tracks[id].label;
+      STATE.tracks[id] = normalizeTrack({label:label}, label);
+      STATE.tracks[id].summary = "Awaiting this track's next run.";
+    });
+  }
+  STATE.currentWeekId = newId;
+}
 
 // ============================================================================
 // RENDER
@@ -424,6 +573,11 @@ var _settingsOpen = false;
 function render(){
   document.getElementById('weekTitle').textContent = STATE.week.label;
   document.getElementById('weekSub').textContent = STATE.week.dateRange + " · review, flag, and set next run here";
+
+  var ids = sortedWeekIds();
+  var pos = ids.indexOf(STATE.currentWeekId);
+  document.getElementById('weekPrev').disabled = (pos <= 0);
+  document.getElementById('weekNext').disabled = (pos === -1 || pos >= ids.length - 1);
 
   var idx = STATE.week.phaseIndex;
   var phaseHtml = PHASE_NAMES.map(function(name, i){
@@ -437,13 +591,71 @@ function render(){
   }).join('');
   document.getElementById('phaseRow').innerHTML = phaseHtml;
   document.getElementById('phaseName').textContent = PHASE_NAMES[idx];
+  document.getElementById('phaseReadiness').textContent = computeReadiness();
 
   document.getElementById('settingsPanel').classList.toggle('on', _settingsOpen);
 
-  document.getElementById('pantryRoot').innerHTML = renderPantryCard();
-  document.getElementById('wantListRoot').innerHTML = renderWantListCard();
-  document.getElementById('tracksRoot').innerHTML = TRACK_IDS.map(renderTrackCard).join('');
+  document.getElementById('phaseBodyRoot').innerHTML = renderPhaseBody();
+  document.getElementById('advanceRoot').innerHTML = (idx < PHASE_NAMES.length - 1)
+    ? '<button class="btn advance-btn" onclick="advancePhase()">Advance &rarr; '+esc(PHASE_NAMES[idx+1])+'</button>'
+    : '';
+
   document.getElementById('historyRoot').innerHTML = renderHistory();
+}
+
+// Phase-specific body — what's actually relevant differs by phase instead
+// of always showing the same three track cards (added 2026-12-02, at
+// Chris's request: pantry review should look different from Ad Intake,
+// which should look different from everything else). Phases with no real
+// data model yet (1/2/4/5) still get a minimal one-line status card rather
+// than nothing, per Chris's call.
+function renderPhaseBody(){
+  var idx = STATE.week.phaseIndex;
+  if(idx === 0) return renderPantryCard(); // Pantry Check
+  if(idx === 1){ // Ad Intake
+    if(STATE.wantList.items.length) return renderWantListCard();
+    return renderStatusCard('Ad Intake', "Being curated from the Kroger ad in chat — nothing to review here yet.");
+  }
+  if(idx === 2){ // Item Picker
+    return renderStatusCard('Item Picker', "Printed and sent out — waiting on the family's marked-up sheet back.");
+  }
+  if(idx === 3) return TRACK_IDS.map(renderTrackCard).join(''); // Recipe Picker
+  if(idx === 4){ // Cart Build + Prep Plan
+    return renderStatusCard('Cart Build + Prep Plan', "Happens in the Kroger/Samsung Food browser session — cart and prep plan detail live in the OneDrive weekly folder.");
+  }
+  return renderStatusCard('Order & Pickup / Follow-Up', "Tracked in the vault's Grocery pickup log."); // idx === 5
+}
+
+function renderStatusCard(title, text){
+  return '<div class="track-card">' +
+    '<div class="track-head"><div class="track-label">'+esc(title)+'</div></div>' +
+    '<div class="pantry-empty">'+esc(text)+'</div>' +
+  '</div>';
+}
+
+// Small, non-loud "what isn't ready yet" cue (Chris's call, 2026-12-02):
+// never gates the Advance button, just a muted line under the phase name.
+// Phases with nothing meaningful to count (Item Picker, Cart Build, Order
+// & Pickup) return '' and the line just doesn't show.
+function computeReadiness(){
+  var idx = STATE.week.phaseIndex;
+  if(idx === 0){
+    var n = STATE.pantry.items.length;
+    return n ? (n + ' pantry item' + (n===1?'':'s') + ' logged') : 'No pantry data yet';
+  }
+  if(idx === 1){
+    var n = STATE.wantList.items.length;
+    return n ? (n + ' want-list item' + (n===1?'':'s') + ' logged') : 'No want list — assuming a Kroger ad this week';
+  }
+  if(idx === 3){
+    var n = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status === 'approved'; }).length;
+    return n + ' of ' + TRACK_IDS.length + ' tracks approved';
+  }
+  return '';
+}
+
+function advancePhase(){
+  if(STATE.week.phaseIndex < PHASE_NAMES.length - 1){ STATE.week.phaseIndex++; persist(); }
 }
 
 // Pantry Check has no approval gate in the pipeline (see the vault spec
@@ -593,6 +805,7 @@ function renderHistory(){
 // MUTATIONS — every mutation calls persist()
 // ============================================================================
 function persist(){
+  syncActiveIntoWeeksTable();
   saveLocal();
   render();
   if(typeof FB !== "undefined") FB.scheduleWrite();
@@ -642,8 +855,13 @@ function importWeek(){
   catch(e){ setImportStatus('Not valid JSON: ' + e.message, false); return; }
 
   if(data.week){
-    STATE.week.label = String(data.week.label || STATE.week.label);
-    STATE.week.dateRange = String(data.week.dateRange || STATE.week.dateRange);
+    var incomingWeek = {
+      label: String(data.week.label || STATE.week.label),
+      dateRange: String(data.week.dateRange || STATE.week.dateRange)
+    };
+    applyIncomingWeekIdentity(incomingWeek); // files the outgoing week first if this is a different one
+    STATE.week.label = incomingWeek.label;
+    STATE.week.dateRange = incomingWeek.dateRange;
     if(typeof data.week.phaseIndex === "number") STATE.week.phaseIndex = Math.max(0, Math.min(5, data.week.phaseIndex));
   }
   var loaded = [];
@@ -787,7 +1005,13 @@ function resetWeek(keepInputs){
   STATE.history.unshift(snapshot);
   STATE.history = STATE.history.slice(0, HISTORY_CAP);
 
+  // Fully done with this week (not just iterating on the same inputs) —
+  // it's already archived into history above, so drop it from the
+  // switcher's weeks table too rather than leaving a dead slot behind.
+  if(!keepInputs && STATE.weeks) delete STATE.weeks[STATE.currentWeekId];
+
   STATE.week = { label: "Week —", dateRange: "Awaiting next run", phaseIndex: keepInputs ? STATE.week.phaseIndex : 0 };
+  STATE.currentWeekId = computeWeekId(STATE.week);
   if(!keepInputs){
     STATE.pantry = { capturedAt: "", items: [], candidates: [] };
     STATE.wantList = { capturedAt: "", items: [] };
@@ -858,13 +1082,31 @@ var FB = (function(){
       pantry: STATE.pantry,
       wantList: STATE.wantList,
       tracks: STATE.tracks,
-      history: STATE.history
+      history: STATE.history,
+      weeks: STATE.weeks,
+      currentWeekId: STATE.currentWeekId
     };
   }
 
+  // A remote write only ever describes ONE flat "active" week (that's the
+  // external contract — Codex/scripts have no notion of the weeks table).
+  // If it names a different week than what's locally active, file the
+  // local outgoing week first so it isn't lost, then union the two weeks
+  // tables (remote's copy of a given id wins, since it's the one every
+  // device just agreed on) before adopting the remote's active week.
   function _applyPayload(result){
     if(!result) return;
-    STATE = normalizeState(result);
+    var incoming = normalizeState(result);
+    var incomingId = incoming.currentWeekId;
+    var localWeeks = STATE.weeks || {};
+    if(STATE.currentWeekId && incomingId !== STATE.currentWeekId){
+      syncActiveIntoWeeksTable();
+      localWeeks = STATE.weeks;
+    }
+    var mergedWeeks = Object.assign({}, localWeeks, incoming.weeks);
+    STATE = incoming;
+    STATE.weeks = mergedWeeks;
+    STATE.weeks[incomingId] = incoming.weeks[incomingId]; // remote's own active entry wins over any stale local copy
     saveLocal();
     render();
   }

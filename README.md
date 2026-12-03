@@ -9,10 +9,22 @@ If you are an AI coding assistant picking this repo up with no memory of prior s
 ## Architecture
 
 - **One file, no build step.** `index.html` is the entire app: HTML + CSS + vanilla JS inline.
-- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Five parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record).
+- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Five parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record). **Added 2026-12-02:** `weeks` and `currentWeekId` — see "Multi-week navigation" below. The `week`/`pantry`/`wantList`/`tracks` fields above always describe whichever week is currently on screen; they are not a second, separate thing from `weeks`.
 - **Persistence is two-layer:** `localStorage` (works offline) and **Firebase Realtime Database** — the shared `mcdonald-dashboard-01` project (same one the MCD/Redhelm dashboards use), at path `sessions/meal-plan`. Reusing the shared project needed no Firebase console setup — its rules already open all of `sessions/` to read/write (the family-web-app pattern's default choice; see the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md` §D). Firebase is optional at the code level — the app still works from `localStorage` alone if the SDK fails to load or the network is down.
 - **Schema versioning guards against data loss**, same mechanism as the other apps on this pattern: every write tags the payload with `SCHEMA_VERSION`. A client that sees a saved version higher than it understands blocks all editing with a full-screen reload prompt instead of silently clobbering newer data.
 - **Hosting is GitHub Pages.** No `firebase.json`/`.firebaserc` in this repo — nothing here deploys Firebase config; it only talks to the already-configured shared project's Realtime Database over the client SDK.
+
+## Multi-week navigation (added 2026-12-02)
+
+Chris plans more than one week at a time and wants to page back and forth between them rather than seeing only "the current week." `‹ Week 49 ›` in the header does that — tap an arrow to step to the adjacent week by date (disabled at either end).
+
+**How it works, without changing the external contract:** `week`/`pantry`/`wantList`/`tracks` at the top level of `STATE` (and of the Firebase `sessions/meal-plan` node) are unchanged — they're still exactly what Codex/scripts GET and PATCH, documented below. They now always mean "whichever week is on screen." `STATE.weeks` is a lookup table, `{ <weekId>: {week,pantry,wantList,tracks} }`, of every week this app has ever seen, including that same on-screen one. `STATE.currentWeekId` says which key of `weeks` the flat fields mirror.
+
+- **`weekId`** is computed from `week.dateRange` (`computeWeekId()` in `index.html`) — the first parseable date in the string, converted to its ISO year-week (`"2026-W49"`), so weeks sort chronologically regardless of entry order. A `dateRange` with no parseable date falls back to a slug of the label.
+- **Switching weeks** (`goToWeek()`) saves what's on screen into `weeks[currentWeekId]`, then loads the target week's data back into the flat fields. Every existing render/mutation function keeps reading/writing the flat fields exactly as before — this is the only new mechanism.
+- **A new week arrives exactly like today** — pasted JSON, or an external `PATCH` to `week`/`pantry`/`wantList`/`tracks`. If the incoming `week.label`/`dateRange` computes to a *different* `weekId` than what's currently active, the outgoing week is filed into `weeks` first (full fidelity — not just the `history` summary), then the new identity starts from a blank pantry/want-list/tracks slate before whatever data came with the push overwrites it. Pasting an update for the *same* week (e.g. just bumping `phaseIndex`) never blanks anything — identity only changes when `weekId` actually changes.
+- **`resetWeek(false)` ("Clear everything")** removes the current week from `weeks` (it's already been archived into `history` by that point) and starts a fresh placeholder slot. `resetWeek(true)` ("Clear tracks, keep inputs") does not remove the prior week from `weeks` — it's still browsable by paging back to it — but it also starts a fresh placeholder for "awaiting next run" so the kept pantry/want-list data isn't confused with the prior week's real identity.
+- **Firebase sync merges `weeks` tables across devices** rather than one device's write clobbering another's — see `_applyPayload()`'s comment in `index.html`.
 
 ## Feeding a new week in
 
@@ -97,11 +109,15 @@ STATE = {
     lunch:    { ...same shape... },
     personal: { ...same shape... }
   },
-  history: [ { weekLabel, dateRange, archivedAt, tracks: { dinner:{status,weeksAhead}, lunch:{...}, personal:{...} } } ]
+  history: [ { weekLabel, dateRange, archivedAt, tracks: { dinner:{status,weeksAhead}, lunch:{...}, personal:{...} } } ],
+  weeks:    { "<weekId>": { week, pantry, wantList, tracks } },   // every week ever filed — see "Multi-week navigation"
+  currentWeekId: "<weekId>"                                       // which one the fields above mirror
 }
 ```
 
 `phaseIndex` maps to `PHASE_NAMES` in `index.html`: `0` Pantry Check, `1` Ad Intake, `2` Item Picker, `3` Recipe Picker, `4` Cart Build + Prep Plan, `5` Order & Pickup / Follow-Up — same phase names the vault spec uses as of its 2026-11-30 terminology cleanup (see that doc's §0).
+
+**The main page's body is phase-specific (added 2026-12-02), not a fixed list of cards:** `renderPhaseBody()` shows the pantry card for Pantry Check, the want-list card (or a one-line status if there's no want list) for Ad Intake, a one-line status card for Item Picker/Cart Build + Prep Plan/Order & Pickup, and the three track cards only for Recipe Picker — that's the only phase they ever applied to anyway. A small muted line under the phase name (`computeReadiness()`) says what isn't ready yet (e.g. "2 of 3 tracks approved") without ever disabling anything. An `Advance → <next phase>` button is always clickable — advancing is never gated on approval state, per Chris's call (2026-12-02): plan ahead, don't force a sequence.
 
 The gear-icon panel has two reset buttons, both of which snapshot each track's `status`/`weeksAhead` into `history` (not the day-by-day `rows` — those live permanently in the vault's Weekly menu log and the OneDrive folder, which this app treats as the real archive) and clear the three track cards back to empty:
 
@@ -111,6 +127,8 @@ The gear-icon panel has two reset buttons, both of which snapshot each track's `
 ## Running and validating locally
 
 No build step — open `index.html` directly in a browser, or serve the folder with any static file server. To check a change didn't break anything: load the page, confirm the sync badge reaches "synced" (or "offline" with no console errors if there's no network), expand/collapse a track, approve/flag a track, paste a small test JSON into the import panel, test all three want-list formats (JSON/CSV/free text — especially an item name containing a comma, to confirm CSV mode doesn't mis-split it), confirm "Clear tracks, keep inputs" moves the current week into "Past weeks" while leaving the Pantry Check and Want List cards alone, and confirm "Clear everything" also clears those.
+
+**Testing a change to the multi-week table:** do this against a *disconnected* copy first (comment out the two Firebase `<script>` tags in a scratch copy, so nothing can write to the live shared project while you're poking at it), not the real file against live data. Paste a second week's JSON with a different `dateRange`, confirm the arrows enable, confirm the *original* week's full track data (not just its `history` summary) is still intact after paging back to it — `STATE.weeks['<id>'].tracks.dinner.rows.length` in the console is the fastest check — then confirm pasting an update for the *same* week (same `dateRange`) does not blank its tracks. Only once that's all verified should the real `index.html` (already carrying the change) be reloaded against live Firebase, read-only (don't click anything that mutates) as a final sanity check before pushing.
 
 ## Deployment
 
