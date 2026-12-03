@@ -341,6 +341,41 @@ function computeWeekId(week){
   return 'lbl-' + String((week&&week.label)||'week').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 }
 
+// Calendar-based stepping (added 2026-12-03, at Chris's request): the
+// arrows must be able to walk into a week that has never had any data —
+// "move specifically into week 50, 51, 52, then roll over to 2027 week 1,
+// 2" — not just page through whatever happens to already be in STATE.weeks.
+// JS Date arithmetic handles the month/year rollover for free; isoWeekInfo
+// (above) already implements the real ISO week-year rule, distinct from
+// the calendar year, so "Week 1" lands correctly even when its Monday
+// falls in late December.
+var MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function formatDateRange(start, end){
+  var sameMonth = start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
+  var sameYear = start.getFullYear() === end.getFullYear();
+  if(sameMonth) return MONTH_NAMES[start.getMonth()]+' '+start.getDate()+'–'+end.getDate()+', '+end.getFullYear();
+  // A year-boundary week (e.g. Dec 28 – Jan 3) must spell out both years —
+  // parseFirstDate (used by computeAdjacentWeek on the next step) only
+  // finds one 4-digit year in the string, and would otherwise attach the
+  // END year to the START month, landing a year off on every rollover week.
+  return sameYear
+    ? (MONTH_NAMES[start.getMonth()]+' '+start.getDate()+' – '+MONTH_NAMES[end.getMonth()]+' '+end.getDate()+', '+end.getFullYear())
+    : (MONTH_NAMES[start.getMonth()]+' '+start.getDate()+', '+start.getFullYear()+' – '+MONTH_NAMES[end.getMonth()]+' '+end.getDate()+', '+end.getFullYear());
+}
+function computeAdjacentWeek(weekMeta, delta){
+  var mon = parseFirstDate(weekMeta && weekMeta.dateRange);
+  if(!mon){
+    // No parseable base (e.g. the blank "Week —" placeholder) — anchor on
+    // this real calendar week instead of failing to step at all.
+    mon = new Date();
+    mon.setDate(mon.getDate() - ((mon.getDay()+6)%7));
+  }
+  var targetMon = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + delta*7);
+  var targetSun = new Date(targetMon.getFullYear(), targetMon.getMonth(), targetMon.getDate()+6);
+  var iso = isoWeekInfo(targetMon);
+  return { label: 'Week ' + iso.week, dateRange: formatDateRange(targetMon, targetSun), phaseIndex: 0 };
+}
+
 // The real first run — WK49, 2026-11-30 — confirmed 5 dinner servings
 // (3 adults + 2 of 3 kids) and ~2,000 kcal/day for Personal Plan, per the
 // vault's "Meal plan pipeline spec and status.md" §6.1/§6.3 corrections.
@@ -535,7 +570,6 @@ function syncActiveIntoWeeksTable(){
   STATE.weeks = STATE.weeks || {};
   STATE.weeks[id] = currentFlatSnapshot();
 }
-function sortedWeekIds(){ return Object.keys(STATE.weeks || {}).sort(); }
 function loadWeekIntoFlat(id){
   var w = STATE.weeks[id];
   if(!w) return false;
@@ -543,28 +577,46 @@ function loadWeekIntoFlat(id){
   STATE.currentWeekId = id;
   return true;
 }
+function blankFlatForWeek(weekMeta){
+  STATE.week = weekMeta;
+  STATE.pantry = { capturedAt: "", items: [], candidates: [] };
+  STATE.wantList = { capturedAt: "", items: [] };
+  TRACK_IDS.forEach(function(id){
+    var label = STATE.tracks[id].label;
+    STATE.tracks[id] = normalizeTrack({label:label}, label);
+    STATE.tracks[id].summary = "Awaiting this track's next run.";
+  });
+}
+// Calendar paging (rewritten 2026-12-03, Chris's call: "move specifically
+// into week 50, 51, 52, then roll over to 2027 week 1, 2... everything's
+// empty if there's no data present there") — walk the calendar, not just
+// whatever already happens to be filed in STATE.weeks. Arrows never
+// disable; a never-visited week is synthesized blank on arrival.
 function goToWeek(delta){
   syncActiveIntoWeeksTable(); // save what's on screen before leaving it
-  var ids = sortedWeekIds();
-  var i = ids.indexOf(STATE.currentWeekId);
-  var j = i + delta;
-  if(i === -1 || j < 0 || j >= ids.length) return; // already at an end
-  loadWeekIntoFlat(ids[j]);
+  var targetMeta = computeAdjacentWeek(STATE.week, delta);
+  var targetId = computeWeekId(targetMeta);
+  if(!loadWeekIntoFlat(targetId)){
+    blankFlatForWeek(targetMeta);
+    STATE.currentWeekId = targetId;
+  }
   persist();
 }
 function applyIncomingWeekIdentity(newWeekMeta){
   var newId = computeWeekId(newWeekMeta);
   if(STATE.currentWeekId && newId !== STATE.currentWeekId){
     syncActiveIntoWeeksTable(); // file the outgoing week fully, under its own id
-    STATE.pantry = { capturedAt: "", items: [], candidates: [] };
-    STATE.wantList = { capturedAt: "", items: [] };
-    TRACK_IDS.forEach(function(id){
-      var label = STATE.tracks[id].label;
-      STATE.tracks[id] = normalizeTrack({label:label}, label);
-      STATE.tracks[id].summary = "Awaiting this track's next run.";
-    });
+    blankFlatForWeek(STATE.week); // week gets overwritten by the caller right after
   }
   STATE.currentWeekId = newId;
+}
+// True when the currently-loaded week has no real data in any phase — used
+// to show one clear "nothing here yet" card instead of the normal
+// phase-specific body for a week synthesized by goToWeek.
+function weekIsEmpty(){
+  if(STATE.pantry.items.length || STATE.pantry.candidates.length) return false;
+  if(STATE.wantList.items.length) return false;
+  return TRACK_IDS.every(function(id){ return STATE.tracks[id].rows.length === 0; });
 }
 
 // ============================================================================
@@ -573,11 +625,6 @@ function applyIncomingWeekIdentity(newWeekMeta){
 function render(){
   document.getElementById('weekTitle').textContent = STATE.week.label;
   document.getElementById('weekSub').textContent = STATE.week.dateRange + " · review, flag, and set next run here";
-
-  var ids = sortedWeekIds();
-  var pos = ids.indexOf(STATE.currentWeekId);
-  document.getElementById('weekPrev').disabled = (pos <= 0);
-  document.getElementById('weekNext').disabled = (pos === -1 || pos >= ids.length - 1);
 
   var idx = STATE.week.phaseIndex;
   var phaseHtml = PHASE_NAMES.map(function(name, i){
@@ -610,6 +657,7 @@ function render(){
 // data model yet (1/2/4/5) still get a minimal one-line status card rather
 // than nothing, per Chris's call.
 function renderPhaseBody(){
+  if(weekIsEmpty()) return renderStatusCard(STATE.week.label, "Everything's empty — no pantry, Ad Intake, or recipe data for this week yet.");
   var idx = STATE.week.phaseIndex;
   if(idx === 0) return renderPantryCard(); // Pantry Check
   if(idx === 1){ // Ad Intake
@@ -638,6 +686,7 @@ function renderStatusCard(title, text){
 // Phases with nothing meaningful to count (Item Picker, Cart Build, Order
 // & Pickup) return '' and the line just doesn't show.
 function computeReadiness(){
+  if(weekIsEmpty()) return ''; // the empty-state card already says everything's empty
   var idx = STATE.week.phaseIndex;
   if(idx === 0){
     var n = STATE.pantry.items.length;

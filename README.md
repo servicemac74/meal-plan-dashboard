@@ -16,7 +16,9 @@ If you are an AI coding assistant picking this repo up with no memory of prior s
 
 ## Multi-week navigation (added 2026-12-02)
 
-Chris plans more than one week at a time and wants to page back and forth between them rather than seeing only "the current week." `‹ Week 49 ›` in the header does that — tap an arrow to step to the adjacent week by date (disabled at either end).
+Chris plans more than one week at a time and wants to page back and forth between them rather than seeing only "the current week." `‹ Week 49 ›` in the header does that — tap an arrow to step to the adjacent calendar week by date.
+
+The arrows never disable (added 2026-12-03, Chris's call: "move specifically into week 50, 51, 52, then roll over to 2027 week 1, 2"). Stepping past the last week that has real data walks the actual calendar — `computeAdjacentWeek()` adds/subtracts 7 days via native `Date` arithmetic, which handles month and ISO year-week rollover for free — and synthesizes a blank entry on arrival if that week has never been visited. A week with no pantry/want-list/track data shows one plain "Everything's empty — no pantry, Ad Intake, or recipe data for this week yet." card (`weekIsEmpty()`) instead of the normal phase-specific body, and the muted readiness line under the phase name is suppressed for the same reason.
 
 **How it works, without changing the external contract:** `week`/`pantry`/`wantList`/`tracks` at the top level of `STATE` (and of the Firebase `sessions/meal-plan` node) are unchanged — they're still exactly what Codex/scripts GET and PATCH, documented below. They now always mean "whichever week is on screen." `STATE.weeks` is a lookup table, `{ <weekId>: {week,pantry,wantList,tracks} }`, of every week this app has ever seen, including that same on-screen one. `STATE.currentWeekId` says which key of `weeks` the flat fields mirror.
 
