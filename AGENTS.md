@@ -34,7 +34,7 @@ All of this is implemented in `index.html`; search for the function name to find
 - **Editing permission** — being able to read and write files in the authoritative local checkout (`C:\Users\dad\Documents\GitHub\meal-plan-dashboard` on the machine this is normally edited from). This file can't grant that, only describe where the checkout is.
 - **Publishing authorization** — `git push` to `origin master`, which makes a change live (GitHub Pages deploys from `master` on every push). Editing local files doesn't publish anything by itself. Push once the change has been discussed and tested — not before, and not silently.
 - **Checking git auth without exposing credentials:** `git ls-remote origin` confirms read access. `git push --dry-run origin master` simulates a push, including the auth check, without sending anything.
-- **Firebase** is the pre-existing shared `mcdonald-dashboard-01` project — this repo carries no Firebase CLI config (no `firebase.json`/`.firebaserc`) because nothing here deploys to it; `index.html` only talks to its Realtime Database over the client SDK at `sessions/meal-plan`. No Firebase CLI access is needed to edit or run this app.
+- **Firebase** is this app's own dedicated `meal-plan-dashboard-app` project (migrated 2026-12-03 off the shared `mcdonald-dashboard-01` hub, which turned out to also host two unrelated task trackers — see `index.html`'s FIREBASE SYNC MODULE comment for why). This repo carries no Firebase CLI config (no `firebase.json`/`.firebaserc`) because nothing here deploys to it; `index.html` only talks to its Realtime Database and Storage bucket over the client SDK, at `sessions/meal-plan` and `ad-intake/` respectively. No Firebase CLI access is needed to edit or run this app.
 
 ## What's out of scope here
 

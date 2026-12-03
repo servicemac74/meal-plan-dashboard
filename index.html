@@ -1437,20 +1437,27 @@ render();
 
 // ============================================================================
 // FIREBASE SYNC MODULE
-// Reuses the shared "mcdonald-dashboard-01" project (the family-web-app
-// pattern's default choice — no Firebase console work needed, "sessions/"
-// is already open read/write). Path: sessions/meal-plan (unique slug, see
-// the vault's family-web-app/TEMPLATE_PROCESS.md §4 slug table).
+// Dedicated project (meal-plan-dashboard-app), isolated from the shared
+// mcdonald-dashboard-01 / mcdonald-budget-01 hub projects (2026-12-03
+// migration — mcdonald-dashboard-01 turned out to also host two unrelated
+// task trackers under sessions/mcd and sessions/redhelm, so a naming
+// audit led to giving this app its own project rather than reusing a
+// console display name that no longer matched what it held). Path stays
+// sessions/meal-plan for continuity with the old data shape; it's no
+// longer shared with anything else in this project, so the path is kept
+// out of habit, not necessity. Database/Storage rules are scoped open
+// (read/write: true) under sessions/meal-plan and ad-intake/ respectively,
+// matching the rest of the family's open-rules pattern.
 // ============================================================================
 var FB = (function(){
   var _config = {
-    apiKey:            "AIzaSyDfz3LP9wJcHMJceKh-p9ns7BurCA0TUu0",
-    authDomain:        "mcdonald-dashboard-01.firebaseapp.com",
-    projectId:         "mcdonald-dashboard-01",
-    storageBucket:     "mcdonald-dashboard-01.firebasestorage.app",
-    messagingSenderId: "599419819555",
-    appId:             "1:599419819555:web:20f52ce576f1aed6b40396",
-    databaseURL:       "https://mcdonald-dashboard-01-default-rtdb.firebaseio.com"
+    apiKey:            "AIzaSyCz29EryG9RY7hifH9y12JSwmI7eqAoujo",
+    authDomain:        "meal-plan-dashboard-app.firebaseapp.com",
+    projectId:         "meal-plan-dashboard-app",
+    storageBucket:     "meal-plan-dashboard-app.firebasestorage.app",
+    messagingSenderId: "580833341531",
+    appId:             "1:580833341531:web:29805b894a1700567d8f7e",
+    databaseURL:       "https://meal-plan-dashboard-app-default-rtdb.firebaseio.com"
   };
 
   var _db=null, _ref=null, _writeTimer=null, _lastSavedAt=null, _initialized=false, _listenerOn=false;
