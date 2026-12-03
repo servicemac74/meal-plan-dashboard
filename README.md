@@ -9,7 +9,7 @@ If you are an AI coding assistant picking this repo up with no memory of prior s
 ## Architecture
 
 - **One file, no build step.** `index.html` is the entire app: HTML + CSS + vanilla JS inline.
-- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Five parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record). **Added 2026-12-02:** `weeks` and `currentWeekId` — see "Multi-week navigation" below. The `week`/`pantry`/`wantList`/`tracks` fields above always describe whichever week is currently on screen; they are not a second, separate thing from `weeks`.
+- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Six parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `adIntake` (the curated ad itself, once Ad Intake has actually run for that week — see "Ad Intake format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record). **Added 2026-12-02:** `weeks` and `currentWeekId` — see "Multi-week navigation" below. The `week`/`pantry`/`wantList`/`adIntake`/`tracks` fields above always describe whichever week is currently on screen; they are not a second, separate thing from `weeks`.
 - **Persistence is two-layer:** `localStorage` (works offline) and **Firebase Realtime Database** — the shared `mcdonald-dashboard-01` project (same one the MCD/Redhelm dashboards use), at path `sessions/meal-plan`. Reusing the shared project needed no Firebase console setup — its rules already open all of `sessions/` to read/write (the family-web-app pattern's default choice; see the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md` §D). Firebase is optional at the code level — the app still works from `localStorage` alone if the SDK fails to load or the network is down.
 - **Schema versioning guards against data loss**, same mechanism as the other apps on this pattern: every write tags the payload with `SCHEMA_VERSION`. A client that sees a saved version higher than it understands blocks all editing with a full-screen reload prompt instead of silently clobbering newer data.
 - **Hosting is GitHub Pages.** No `firebase.json`/`.firebaserc` in this repo — nothing here deploys Firebase config; it only talks to the already-configured shared project's Realtime Database over the client SDK.
@@ -30,7 +30,7 @@ The arrows never disable (added 2026-12-03, Chris's call: "move specifically int
 
 ## Feeding a new week in
 
-Any of `week`, `pantry`, `wantList`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
+Any of `week`, `pantry`, `wantList`, `adIntake`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
 
 **On your phone:** tap the gear icon (top right) → paste JSON into the textarea → "Load this week."
 
@@ -73,6 +73,12 @@ The gear-icon panel has a second, separate box just for this — not the structu
 
 To clear an existing want list, use the main "Load this week" JSON box with `{"wantList":{"items":[]}}` — the dedicated want-list box treats zero parsed items as a mistake (nothing pasted, or unparseable text), not a clear-it request.
 
+## Ad Intake format (added 2026-12-03)
+
+Added at Chris's request to close a real gap: he may pre-seed weeks well ahead of their actual date, and "haven't gotten that week's ad yet" is normal in that case, not a problem — but he still needed a way to tell "no ad yet" apart from "no ad will be used, see want list instead," and to add the real ad in later once that week comes around. `adIntake` is the curated ad itself — same shape as `wantList` (`{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}`), pasted into the same main "Load this week" JSON box, for whichever week it belongs to (page `‹ ›` to that week first, or include a matching `week` block in the same paste).
+
+Precedence when the Ad Intake phase renders: `adIntake` (if it has items) → `wantList` (if it has items, same as before) → a plain "No ad captured yet for this week — add it in once it's out" message. That fallback message is intentionally calm/non-alarming — absent is the expected state for a week planned far in advance, not an error.
+
 ## Pantry Check format for Codex
 
 Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped like the `pantry` object above:
@@ -106,6 +112,7 @@ STATE = {
   week:     { label, dateRange, phaseIndex },   // phaseIndex 0-5, see PHASE_NAMES in index.html
   pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
   wantList: { capturedAt, items:[{item,category,notes}] },
+  adIntake: { capturedAt, items:[{item,category,notes}] },   // the curated ad itself — see "Ad Intake format"
   tracks:   {
     dinner:   { label, status, summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead },
     lunch:    { ...same shape... },

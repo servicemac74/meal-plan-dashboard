@@ -255,17 +255,23 @@
 //   wantList: { capturedAt, items:[{item,category,notes}] } — an alternative
 //             Ad Intake input for a week with no Kroger ad; raw, uncategorized
 //             by default (categorizing is Ad Intake's job, same as with an ad).
+//   adIntake: { capturedAt, items:[{item,category,notes}] } — the curated
+//             Kroger ad itself, once Ad Intake has actually run for this
+//             week. Absent/empty is normal for a week planned far ahead
+//             ("haven't gotten that week's ad yet") — see Ad Intake in
+//             renderPhaseBody(), which reads that as calm/expected, not a
+//             problem. Added when that week's real ad comes in.
 //   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
 //   history:  [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ],
-//   weeks:    { <weekId>: { week, pantry, wantList, tracks } } — every week ever
-//             filed, keyed by a computed id (ISO year-week, e.g. "2026-W49"),
-//             INCLUDING whichever one the top-level week/pantry/wantList/tracks
-//             fields above currently mirror. currentWeekId says which one that is.
+//   weeks:    { <weekId>: { week, pantry, wantList, adIntake, tracks } } — every
+//             week ever filed, keyed by a computed id (ISO year-week, e.g.
+//             "2026-W49"), INCLUDING whichever one the top-level fields
+//             above currently mirror. currentWeekId says which one that is.
 //   currentWeekId: string — which key of `weeks` the flat fields above mirror.
 // }
 // Added 2026-12-02 (multi-week navigation): the top-level week/pantry/
-// wantList/tracks fields are kept EXACTLY as before on purpose — they are
+// wantList/adIntake/tracks fields are kept EXACTLY as before on purpose — they are
 // the external contract Codex/scripts PATCH and GET (see README.md). They
 // now always represent "whichever week is on screen"; `weeks`/currentWeekId
 // are purely additive bookkeeping this app uses to remember every week it
@@ -293,7 +299,10 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // a week with no Kroger ad) — same defaulting approach via normalizeWantList().
 // v4 (2026-12-02): added STATE.weeks + STATE.currentWeekId (multi-week
 // navigation) — purely additive, see the DATA MODEL comment above.
-var SCHEMA_VERSION = 4;
+// v5 (2026-12-03): added STATE.adIntake (the curated ad itself, distinct
+// from wantList's "no ad" fallback) — same defaulting approach via
+// normalizeAdIntake(), so Ad Intake gets its own present/absent signal.
+var SCHEMA_VERSION = 5;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -384,6 +393,7 @@ function defaultState(){
     week: { label: "Week 49", dateRange: "Nov 30 – Dec 6, 2026", phaseIndex: 3 },
     pantry: { capturedAt: "", items: [], candidates: [] },
     wantList: { capturedAt: "", items: [] },
+    adIntake: { capturedAt: "", items: [] },
     tracks: {
       dinner: {
         label: "Family Dinner", status: "proposed",
@@ -484,6 +494,13 @@ function normalizeWantList(w){
   };
 }
 
+// Same shape as the want-list fallback — items/category/notes — because
+// Ad Intake curates an ad into exactly that shape too. Kept as its own
+// function/field (not just reusing wantList) since presence of one must
+// never imply presence of the other: a week can have neither yet (too far
+// ahead to have the ad), either one, or both.
+function normalizeAdIntake(a){ return normalizeWantList(a); }
+
 function normalizeWeekMeta(w, seed){
   return {
     label: String((w && w.label) || seed.label),
@@ -499,6 +516,7 @@ function normalizeWeekEntry(w, seed){
     week: normalizeWeekMeta(w.week, seed.week),
     pantry: normalizePantry(w.pantry),
     wantList: normalizeWantList(w.wantList),
+    adIntake: normalizeAdIntake(w.adIntake),
     tracks: tracks
   };
 }
@@ -513,7 +531,7 @@ function normalizeWeeksTable(raw, seed){
 function normalizeState(data){
   data = data || {};
   var seed = defaultState();
-  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, tracks:data.tracks}, seed);
+  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, adIntake:data.adIntake, tracks:data.tracks}, seed);
   var weeksTable = normalizeWeeksTable(data.weeks, seed);
   var currentWeekId = String(data.currentWeekId || computeWeekId(active.week));
   weeksTable[currentWeekId] = active; // the active slate is always also filed
@@ -521,6 +539,7 @@ function normalizeState(data){
     week: active.week,
     pantry: active.pantry,
     wantList: active.wantList,
+    adIntake: active.adIntake,
     tracks: active.tracks,
     history: _fbArr(data.history).slice(0, HISTORY_CAP),
     weeks: weeksTable,
@@ -562,7 +581,7 @@ function currentFlatSnapshot(){
   // reference to STATE.tracks/pantry/wantList, or later blanking/editing
   // the active week (e.g. applyIncomingWeekIdentity) silently corrupts
   // whatever was just "filed" under the outgoing week's id too.
-  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, tracks: STATE.tracks }));
+  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: STATE.tracks }));
 }
 function syncActiveIntoWeeksTable(){
   var id = STATE.currentWeekId || computeWeekId(STATE.week);
@@ -573,7 +592,7 @@ function syncActiveIntoWeeksTable(){
 function loadWeekIntoFlat(id){
   var w = STATE.weeks[id];
   if(!w) return false;
-  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.tracks = w.tracks;
+  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.adIntake = w.adIntake; STATE.tracks = w.tracks;
   STATE.currentWeekId = id;
   return true;
 }
@@ -581,6 +600,7 @@ function blankFlatForWeek(weekMeta){
   STATE.week = weekMeta;
   STATE.pantry = { capturedAt: "", items: [], candidates: [] };
   STATE.wantList = { capturedAt: "", items: [] };
+  STATE.adIntake = { capturedAt: "", items: [] };
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
     STATE.tracks[id] = normalizeTrack({label:label}, label);
@@ -615,7 +635,7 @@ function applyIncomingWeekIdentity(newWeekMeta){
 // phase-specific body for a week synthesized by goToWeek.
 function weekIsEmpty(){
   if(STATE.pantry.items.length || STATE.pantry.candidates.length) return false;
-  if(STATE.wantList.items.length) return false;
+  if(STATE.wantList.items.length || STATE.adIntake.items.length) return false;
   return TRACK_IDS.every(function(id){ return STATE.tracks[id].rows.length === 0; });
 }
 
@@ -661,8 +681,11 @@ function renderPhaseBody(){
   var idx = STATE.week.phaseIndex;
   if(idx === 0) return renderPantryCard(); // Pantry Check
   if(idx === 1){ // Ad Intake
+    if(STATE.adIntake.items.length) return renderAdIntakeCard();
     if(STATE.wantList.items.length) return renderWantListCard();
-    return renderStatusCard('Ad Intake', "Being curated from the Kroger ad in chat — nothing to review here yet.");
+    // Not having the ad yet is normal, not a problem, when planning weeks
+    // ahead — Chris's call, 2026-12-03: calm wording, no red-flag framing.
+    return renderStatusCard('Ad Intake', "No ad captured yet for this week — add it in once it's out.");
   }
   if(idx === 2){ // Item Picker
     return renderStatusCard('Item Picker', "Printed and sent out — waiting on the family's marked-up sheet back.");
@@ -693,8 +716,9 @@ function computeReadiness(){
     return n ? (n + ' pantry item' + (n===1?'':'s') + ' logged') : 'No pantry data yet';
   }
   if(idx === 1){
+    if(STATE.adIntake.items.length) return STATE.adIntake.items.length + ' ad item' + (STATE.adIntake.items.length===1?'':'s') + ' captured';
     var n = STATE.wantList.items.length;
-    return n ? (n + ' want-list item' + (n===1?'':'s') + ' logged') : 'No want list — assuming a Kroger ad this week';
+    return n ? (n + ' want-list item' + (n===1?'':'s') + ' logged') : 'No ad captured yet';
   }
   if(idx === 3){
     var n = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status === 'approved'; }).length;
@@ -762,15 +786,14 @@ function renderPantryCard(){
 }
 function togglePantryExpand(){ _pantryExpanded = !_pantryExpanded; render(); }
 
-// Shown only when there's something to show — a week with a real Kroger ad
-// has no want list and this card just doesn't render, no empty placeholder
-// cluttering the normal path. No approval gate here either: this is Ad
-// Intake's raw input, not a reviewed result.
-var _wantListExpanded = false;
-function renderWantListCard(){
-  var w = STATE.wantList;
-  if(!w.items.length) return '';
-  var rowsHtml = w.items.map(function(i){
+// Shared by Want List and Ad Intake — both are the same shape
+// (capturedAt + items:[{item,category,notes}]), just curated from a
+// different source. Shown only when there's something to show; no
+// approval gate here either, since this is raw input, not a reviewed
+// result.
+function renderItemListCard(title, data, expanded, toggleOnclick){
+  if(!data.items.length) return '';
+  var rowsHtml = data.items.map(function(i){
     var extra = [i.category, i.notes].filter(Boolean).join(' · ');
     return '<div class="pantry-item-row">' +
       '<div class="pantry-item-name">'+esc(i.item)+(extra ? ' <span class="pantry-item-notes">— '+esc(extra)+'</span>' : '')+'</div>' +
@@ -779,17 +802,22 @@ function renderWantListCard(){
   return '' +
   '<div class="track-card pantry-card">' +
     '<div class="track-head">' +
-      '<div class="track-label">Want List</div>' +
-      (w.capturedAt ? '<div class="pantry-meta">captured '+esc(w.capturedAt)+'</div>' : '') +
+      '<div class="track-label">'+esc(title)+'</div>' +
+      (data.capturedAt ? '<div class="pantry-meta">captured '+esc(data.capturedAt)+'</div>' : '') +
     '</div>' +
-    '<button class="expand-btn" onclick="toggleWantListExpand()">' +
-      '<span>'+(_wantListExpanded ? "Hide items" : ("View "+w.items.length+" item"+(w.items.length===1?"":"s")))+'</span>' +
-      '<span style="font-size:10px;">'+(_wantListExpanded?"&#9652;":"&#9662;")+'</span>' +
+    '<button class="expand-btn" onclick="'+toggleOnclick+'">' +
+      '<span>'+(expanded ? "Hide items" : ("View "+data.items.length+" item"+(data.items.length===1?"":"s")))+'</span>' +
+      '<span style="font-size:10px;">'+(expanded?"&#9652;":"&#9662;")+'</span>' +
     '</button>' +
-    (_wantListExpanded ? '<div class="track-rows">'+rowsHtml+'</div>' : '') +
+    (expanded ? '<div class="track-rows">'+rowsHtml+'</div>' : '') +
   '</div>';
 }
+var _wantListExpanded = false;
+function renderWantListCard(){ return renderItemListCard('Want List', STATE.wantList, _wantListExpanded, 'toggleWantListExpand()'); }
 function toggleWantListExpand(){ _wantListExpanded = !_wantListExpanded; render(); }
+var _adIntakeExpanded = false;
+function renderAdIntakeCard(){ return renderItemListCard('Ad Intake', STATE.adIntake, _adIntakeExpanded, 'toggleAdIntakeExpand()'); }
+function toggleAdIntakeExpand(){ _adIntakeExpanded = !_adIntakeExpanded; render(); }
 
 function renderTrackCard(id){
   var t = STATE.tracks[id];
@@ -922,6 +950,10 @@ function importWeek(){
     STATE.wantList = normalizeWantList(data.wantList);
     loaded.push('wantList');
   }
+  if(data.adIntake){
+    STATE.adIntake = normalizeAdIntake(data.adIntake);
+    loaded.push('adIntake');
+  }
   TRACK_IDS.forEach(function(id){
     var incoming = data.tracks && data.tracks[id];
     if(!incoming) return;
@@ -936,7 +968,7 @@ function importWeek(){
 }
 
 function copyStateJson(){
-  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, tracks: {} };
+  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: {} };
   TRACK_IDS.forEach(function(id){
     var t = STATE.tracks[id];
     payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
@@ -1064,6 +1096,7 @@ function resetWeek(keepInputs){
   if(!keepInputs){
     STATE.pantry = { capturedAt: "", items: [], candidates: [] };
     STATE.wantList = { capturedAt: "", items: [] };
+    STATE.adIntake = { capturedAt: "", items: [] };
   }
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
@@ -1130,6 +1163,7 @@ var FB = (function(){
       week: STATE.week,
       pantry: STATE.pantry,
       wantList: STATE.wantList,
+      adIntake: STATE.adIntake,
       tracks: STATE.tracks,
       history: STATE.history,
       weeks: STATE.weeks,
