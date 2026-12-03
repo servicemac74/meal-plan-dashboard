@@ -9,7 +9,7 @@ If you are an AI coding assistant picking this repo up with no memory of prior s
 ## Architecture
 
 - **One file, no build step.** `index.html` is the entire app: HTML + CSS + vanilla JS inline.
-- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Six parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `adIntake` (the curated ad itself, once Ad Intake has actually run for that week — see "Ad Intake format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record). **Added 2026-12-02:** `weeks` and `currentWeekId` — see "Multi-week navigation" below. The `week`/`pantry`/`wantList`/`adIntake`/`tracks` fields above always describe whichever week is currently on screen; they are not a second, separate thing from `weeks`.
+- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Seven parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `adIntake` (the curated ad itself, once Ad Intake has actually run for that week — see "Ad Intake format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), `orderPickup` (Order & Pickup / Follow-Up checkpoint flags — see "Order & Pickup format" below), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record). **Added 2026-12-02:** `weeks` and `currentWeekId` — see "Multi-week navigation" below. The `week`/`pantry`/`wantList`/`adIntake`/`orderPickup`/`tracks` fields above always describe whichever week is currently on screen; they are not a second, separate thing from `weeks`.
 - **Persistence is two-layer:** `localStorage` (works offline) and **Firebase Realtime Database** — the shared `mcdonald-dashboard-01` project (same one the MCD/Redhelm dashboards use), at path `sessions/meal-plan`. Reusing the shared project needed no Firebase console setup — its rules already open all of `sessions/` to read/write (the family-web-app pattern's default choice; see the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md` §D). Firebase is optional at the code level — the app still works from `localStorage` alone if the SDK fails to load or the network is down.
 - **Schema versioning guards against data loss**, same mechanism as the other apps on this pattern: every write tags the payload with `SCHEMA_VERSION`. A client that sees a saved version higher than it understands blocks all editing with a full-screen reload prompt instead of silently clobbering newer data.
 - **Hosting is GitHub Pages.** No `firebase.json`/`.firebaserc` in this repo — nothing here deploys Firebase config; it only talks to the already-configured shared project's Realtime Database over the client SDK.
@@ -30,7 +30,7 @@ The arrows never disable (added 2026-12-03, Chris's call: "move specifically int
 
 ## Feeding a new week in
 
-Any of `week`, `pantry`, `wantList`, `adIntake`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
+Any of `week`, `pantry`, `wantList`, `adIntake`, `orderPickup`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
 
 **The import box is phase-aware (added 2026-12-03).** It's still one generic paste field — `importWeek()` accepts the same mix either way — but the line above it (`importHintForPhase()` in `index.html`) and its placeholder example change to match whichever phase you're currently viewing, so pasting on Recipe Picker shows a `tracks` example instead of assuming pantry-shaped JSON.
 
@@ -81,6 +81,20 @@ Added at Chris's request to close a real gap: he may pre-seed weeks well ahead o
 
 Precedence when the Ad Intake phase renders: `adIntake` (if it has items) → `wantList` (if it has items, same as before) → a plain "No ad captured yet for this week — add it in once it's out" message. That fallback message is intentionally calm/non-alarming — absent is the expected state for a week planned far in advance, not an error.
 
+## Order & Pickup format (added 2026-12-03)
+
+Item Picker, Cart Build + Prep Plan, and Order & Pickup / Follow-Up are mostly handled outside this app — by live Codex/Claude browser sessions driving Kroger and Samsung Food, and by markdown files in the vault and OneDrive (see the vault's `Meal plan pipeline spec and status.md` §3.4 and that same folder's `Process.md`'s "Alpha purchasing checkpoints" for the full per-ingredient ledger — that stays the real record, this app doesn't duplicate it). `orderPickup` is the one exception: a small, glance-able summary of the last phase's checkpoints, added so Order & Pickup / Follow-Up isn't just a static "tracked elsewhere" line.
+
+```json
+{"orderPickup":{"orderPlacedAt":"2026-12-07","pickupDate":"Dec 9, 4pm","pickupVerifiedAt":"","followUpNeeded":false,"note":""}}
+```
+
+- `orderPlacedAt` / `pickupVerifiedAt` — free-text dates, `""` = not yet (same present/absent convention as `capturedAt` elsewhere). Roughly map to Process.md's "Purchase and pickup scheduling" and "Pickup verification" checkpoints.
+- `pickupDate` — free text (scheduled or actual pickup time), not strictly a date.
+- `followUpNeeded` / `note` — maps to Process.md's "Further logistics" checkpoint (a refund, reorder, or fulfillment issue).
+
+**Is there a Samsung Food weekly-collection phase?** Yes — Process.md's "Build a weekly collection" section (gap identified and filled 2026-12-01). It's a Cart Build sub-step, not a separate dashboard phase: when a week's dinners have no source URL (composed from pantry, exactly like a Pantry-Check-driven Recipe Picker run), create a `Week NN` Samsung Food collection, save each sourceless dinner into it as a household recipe, add any real-URL recipes via `Add to → Collection`, and verify all nights are present before moving to `Build a cart from a menu`. This app doesn't track that step's progress structurally — it's a live, interactive Samsung Food browser task, not a durable fact like a captured date — but it's real and documented if you're wondering where it fits.
+
 ## Pantry Check format for Codex
 
 Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped like the `pantry` object above:
@@ -120,8 +134,9 @@ STATE = {
     lunch:    { ...same shape... },
     personal: { ...same shape... }
   },
+  orderPickup: { orderPlacedAt, pickupDate, pickupVerifiedAt, followUpNeeded, note },   // see "Order & Pickup format"
   history: [ { weekLabel, dateRange, archivedAt, tracks: { dinner:{status,weeksAhead}, lunch:{...}, personal:{...} } } ],
-  weeks:    { "<weekId>": { week, pantry, wantList, tracks } },   // every week ever filed — see "Multi-week navigation"
+  weeks:    { "<weekId>": { week, pantry, wantList, adIntake, tracks, orderPickup } },   // every week ever filed — see "Multi-week navigation"
   currentWeekId: "<weekId>"                                       // which one the fields above mirror
 }
 ```

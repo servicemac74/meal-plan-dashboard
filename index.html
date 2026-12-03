@@ -206,7 +206,7 @@
 
   <div class="settings-panel" id="settingsPanel">
     <h3>Load this week's run</h3>
-    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, <code>wantList</code>, <code>adIntake</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
+    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, <code>wantList</code>, <code>adIntake</code>, <code>orderPickup</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
     <div class="import-hint" id="importHint"></div>
     <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":0},"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
     <div class="settings-row">
@@ -265,15 +265,19 @@
 //             problem. Added when that week's real ad comes in.
 //   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
+//   orderPickup: { orderPlacedAt, pickupDate, pickupVerifiedAt, followUpNeeded,
+//             note } — Order & Pickup / Follow-Up checkpoint flags. A glance-able
+//             summary only; the full per-ingredient record stays in the vault's
+//             Grocery pickup log (Process.md's "Alpha purchasing checkpoints").
 //   history:  [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ],
-//   weeks:    { <weekId>: { week, pantry, wantList, adIntake, tracks } } — every
-//             week ever filed, keyed by a computed id (ISO year-week, e.g.
+//   weeks:    { <weekId>: { week, pantry, wantList, adIntake, tracks, orderPickup } }
+//             — every week ever filed, keyed by a computed id (ISO year-week, e.g.
 //             "2026-W49"), INCLUDING whichever one the top-level fields
 //             above currently mirror. currentWeekId says which one that is.
 //   currentWeekId: string — which key of `weeks` the flat fields above mirror.
 // }
 // Added 2026-12-02 (multi-week navigation): the top-level week/pantry/
-// wantList/adIntake/tracks fields are kept EXACTLY as before on purpose — they are
+// wantList/adIntake/orderPickup/tracks fields are kept EXACTLY as before on purpose — they are
 // the external contract Codex/scripts PATCH and GET (see README.md). They
 // now always represent "whichever week is on screen"; `weeks`/currentWeekId
 // are purely additive bookkeeping this app uses to remember every week it
@@ -304,7 +308,12 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // v5 (2026-12-03): added STATE.adIntake (the curated ad itself, distinct
 // from wantList's "no ad" fallback) — same defaulting approach via
 // normalizeAdIntake(), so Ad Intake gets its own present/absent signal.
-var SCHEMA_VERSION = 5;
+// v6 (2026-12-03): added STATE.orderPickup (Order & Pickup / Follow-Up
+// checkpoint flags — order placed?, pickup date, pickup verified?,
+// follow-up needed?) — a glance-able summary, not a duplicate of the
+// Grocery pickup log's full per-ingredient record, which stays the real
+// record for that phase (see Process.md's "Alpha purchasing checkpoints").
+var SCHEMA_VERSION = 6;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -439,6 +448,7 @@ function defaultState(){
         note: "", include: true, weeksAhead: 1
       }
     },
+    orderPickup: { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" },
     history: []
   };
 }
@@ -503,6 +513,21 @@ function normalizeWantList(w){
 // ahead to have the ad), either one, or both.
 function normalizeAdIntake(a){ return normalizeWantList(a); }
 
+// Order & Pickup / Follow-Up checkpoint flags — a glance-able summary, not
+// the full per-ingredient ledger (that's Process.md's checkpoints and the
+// Grocery pickup log's job). Dates are free-text "" = not yet, same
+// present/absent convention as capturedAt elsewhere in this file.
+function normalizeOrderPickup(o){
+  o = o || {};
+  return {
+    orderPlacedAt: String(o.orderPlacedAt || ""),
+    pickupDate: String(o.pickupDate || ""),
+    pickupVerifiedAt: String(o.pickupVerifiedAt || ""),
+    followUpNeeded: !!o.followUpNeeded,
+    note: String(o.note || "")
+  };
+}
+
 function normalizeWeekMeta(w, seed){
   return {
     label: String((w && w.label) || seed.label),
@@ -519,7 +544,8 @@ function normalizeWeekEntry(w, seed){
     pantry: normalizePantry(w.pantry),
     wantList: normalizeWantList(w.wantList),
     adIntake: normalizeAdIntake(w.adIntake),
-    tracks: tracks
+    tracks: tracks,
+    orderPickup: normalizeOrderPickup(w.orderPickup)
   };
 }
 function normalizeWeeksTable(raw, seed){
@@ -533,7 +559,7 @@ function normalizeWeeksTable(raw, seed){
 function normalizeState(data){
   data = data || {};
   var seed = defaultState();
-  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, adIntake:data.adIntake, tracks:data.tracks}, seed);
+  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, adIntake:data.adIntake, tracks:data.tracks, orderPickup:data.orderPickup}, seed);
   var weeksTable = normalizeWeeksTable(data.weeks, seed);
   var currentWeekId = String(data.currentWeekId || computeWeekId(active.week));
   weeksTable[currentWeekId] = active; // the active slate is always also filed
@@ -543,6 +569,7 @@ function normalizeState(data){
     wantList: active.wantList,
     adIntake: active.adIntake,
     tracks: active.tracks,
+    orderPickup: active.orderPickup,
     history: _fbArr(data.history).slice(0, HISTORY_CAP),
     weeks: weeksTable,
     currentWeekId: currentWeekId
@@ -583,7 +610,7 @@ function currentFlatSnapshot(){
   // reference to STATE.tracks/pantry/wantList, or later blanking/editing
   // the active week (e.g. applyIncomingWeekIdentity) silently corrupts
   // whatever was just "filed" under the outgoing week's id too.
-  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: STATE.tracks }));
+  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: STATE.tracks, orderPickup: STATE.orderPickup }));
 }
 function syncActiveIntoWeeksTable(){
   var id = STATE.currentWeekId || computeWeekId(STATE.week);
@@ -594,7 +621,7 @@ function syncActiveIntoWeeksTable(){
 function loadWeekIntoFlat(id){
   var w = STATE.weeks[id];
   if(!w) return false;
-  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.adIntake = w.adIntake; STATE.tracks = w.tracks;
+  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.adIntake = w.adIntake; STATE.tracks = w.tracks; STATE.orderPickup = w.orderPickup;
   STATE.currentWeekId = id;
   return true;
 }
@@ -603,6 +630,7 @@ function blankFlatForWeek(weekMeta){
   STATE.pantry = { capturedAt: "", items: [], candidates: [] };
   STATE.wantList = { capturedAt: "", items: [] };
   STATE.adIntake = { capturedAt: "", items: [] };
+  STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
     STATE.tracks[id] = normalizeTrack({label:label}, label);
@@ -638,6 +666,8 @@ function applyIncomingWeekIdentity(newWeekMeta){
 function weekIsEmpty(){
   if(STATE.pantry.items.length || STATE.pantry.candidates.length) return false;
   if(STATE.wantList.items.length || STATE.adIntake.items.length) return false;
+  var o = STATE.orderPickup;
+  if(o.orderPlacedAt || o.pickupDate || o.pickupVerifiedAt || o.followUpNeeded || o.note) return false;
   return TRACK_IDS.every(function(id){ return STATE.tracks[id].rows.length === 0; });
 }
 
@@ -681,7 +711,7 @@ function render(){
 // pantry-shaped JSON. This just tells you, and shows you, the shape most
 // relevant to the phase you're actually on — it doesn't change what
 // importWeek() accepts (still any mix of week/pantry/wantList/adIntake/
-// tracks in one paste).
+// orderPickup/tracks in one paste).
 function importHintForPhase(idx){
   if(idx === 0) return { text: "You're on Pantry Check — paste a pantry object (items/candidates).",
     placeholder: '{"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]}}' };
@@ -693,8 +723,8 @@ function importHintForPhase(idx){
     placeholder: '{"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}' };
   if(idx === 4) return { text: "Cart Build + Prep Plan has no structured data here — that detail lives in the OneDrive weekly folder.",
     placeholder: '{"week":{"phaseIndex":5}}' };
-  return { text: "Order & Pickup / Follow-Up has no structured data here — tracked in the vault's Grocery pickup log.",
-    placeholder: '{"week":{"phaseIndex":0}}' };
+  return { text: "You're on Order & Pickup / Follow-Up — paste orderPickup with whichever checkpoints are known.",
+    placeholder: '{"orderPickup":{"orderPlacedAt":"2026-12-07","pickupDate":"Dec 9, 4pm","pickupVerifiedAt":"","followUpNeeded":false,"note":""}}' };
 }
 
 // Phase-specific body — what's actually relevant differs by phase instead
@@ -721,7 +751,31 @@ function renderPhaseBody(){
   if(idx === 4){ // Cart Build + Prep Plan
     return renderStatusCard('Cart Build + Prep Plan', "Happens in the Kroger/Samsung Food browser session — cart and prep plan detail live in the OneDrive weekly folder.");
   }
-  return renderStatusCard('Order & Pickup / Follow-Up', "Tracked in the vault's Grocery pickup log."); // idx === 5
+  return renderOrderPickupCard(); // idx === 5
+}
+
+// Order & Pickup / Follow-Up — a small checkpoint checklist (added
+// 2026-12-03, at Chris's request) instead of one static line, so each
+// checkpoint says present/absent on its own rather than lumping them into
+// "tracked in the vault." Still just a glance-able summary — the full
+// per-ingredient record stays in the Grocery pickup log.
+function renderOrderPickupCard(){
+  var o = STATE.orderPickup;
+  var rows = [
+    ['Order placed', o.orderPlacedAt ? o.orderPlacedAt : 'Not yet'],
+    ['Pickup', o.pickupDate ? o.pickupDate : 'Not yet scheduled'],
+    ['Pickup verified', o.pickupVerifiedAt ? o.pickupVerifiedAt : 'Not yet'],
+    ['Follow-up needed', o.followUpNeeded ? ('Yes' + (o.note ? ' — ' + o.note : '')) : 'No']
+  ];
+  var rowsHtml = rows.map(function(r){
+    return '<div class="pantry-item-row"><div class="pantry-item-name">'+esc(r[0])+': <span class="pantry-item-notes">'+esc(r[1])+'</span></div></div>';
+  }).join('');
+  return '' +
+  '<div class="track-card pantry-card">' +
+    '<div class="track-head"><div class="track-label">Order & Pickup / Follow-Up</div></div>' +
+    rowsHtml +
+    '<div class="pantry-empty" style="margin-top:8px;">Full detail stays in the vault\'s Grocery pickup log.</div>' +
+  '</div>';
 }
 
 function renderStatusCard(title, text){
@@ -733,8 +787,8 @@ function renderStatusCard(title, text){
 
 // Small, non-loud "what isn't ready yet" cue (Chris's call, 2026-12-02):
 // never gates the Advance button, just a muted line under the phase name.
-// Phases with nothing meaningful to count (Item Picker, Cart Build, Order
-// & Pickup) return '' and the line just doesn't show.
+// Phases with nothing meaningful to count (Item Picker, Cart Build) return
+// '' and the line just doesn't show.
 function computeReadiness(){
   if(weekIsEmpty()) return ''; // the empty-state card already says everything's empty
   var idx = STATE.week.phaseIndex;
@@ -750,6 +804,11 @@ function computeReadiness(){
   if(idx === 3){
     var n = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status === 'approved'; }).length;
     return n + ' of ' + TRACK_IDS.length + ' tracks approved';
+  }
+  if(idx === 5){
+    var o = STATE.orderPickup;
+    var n = [o.orderPlacedAt, o.pickupDate, o.pickupVerifiedAt].filter(Boolean).length;
+    return n + ' of 3 checkpoints logged' + (o.followUpNeeded ? ' — follow-up needed' : '');
   }
   return '';
 }
@@ -981,6 +1040,10 @@ function importWeek(){
     STATE.adIntake = normalizeAdIntake(data.adIntake);
     loaded.push('adIntake');
   }
+  if(data.orderPickup){
+    STATE.orderPickup = normalizeOrderPickup(data.orderPickup);
+    loaded.push('orderPickup');
+  }
   TRACK_IDS.forEach(function(id){
     var incoming = data.tracks && data.tracks[id];
     if(!incoming) return;
@@ -988,14 +1051,14 @@ function importWeek(){
     STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", note: "", include: true, weeksAhead: 1}), label);
     loaded.push(id);
   });
-  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", "wantList", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
+  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", "wantList", "adIntake", "orderPickup", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
   persist();
   setImportStatus('Loaded: ' + loaded.join(', ') + '. Close this panel to review.', true);
   document.getElementById('importBox').value = '';
 }
 
 function copyStateJson(){
-  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: {} };
+  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, orderPickup: STATE.orderPickup, tracks: {} };
   TRACK_IDS.forEach(function(id){
     var t = STATE.tracks[id];
     payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
@@ -1124,6 +1187,7 @@ function resetWeek(keepInputs){
     STATE.pantry = { capturedAt: "", items: [], candidates: [] };
     STATE.wantList = { capturedAt: "", items: [] };
     STATE.adIntake = { capturedAt: "", items: [] };
+    STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
   }
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
@@ -1191,6 +1255,7 @@ var FB = (function(){
       pantry: STATE.pantry,
       wantList: STATE.wantList,
       adIntake: STATE.adIntake,
+      orderPickup: STATE.orderPickup,
       tracks: STATE.tracks,
       history: STATE.history,
       weeks: STATE.weeks,
