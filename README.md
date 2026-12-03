@@ -32,6 +32,8 @@ The arrows never disable (added 2026-12-03, Chris's call: "move specifically int
 
 Any of `week`, `pantry`, `wantList`, `adIntake`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
 
+**The import box is phase-aware (added 2026-12-03).** It's still one generic paste field — `importWeek()` accepts the same mix either way — but the line above it (`importHintForPhase()` in `index.html`) and its placeholder example change to match whichever phase you're currently viewing, so pasting on Recipe Picker shows a `tracks` example instead of assuming pantry-shaped JSON.
+
 **On your phone:** tap the gear icon (top right) → paste JSON into the textarea → "Load this week."
 
 **On a desktop with the vault open:** either paste the same JSON into the app in a browser tab, or save it as a file in the vault's output location and have an assistant session (one with both file access and internet access — Claude Code, this repo's own maintainer session, not Codex alone) read it and push it to Firebase for you (see the REST method below). **There's no automatic "the app watches the vault folder" mechanism** — GitHub Pages serves a static file with no backend, and a vault file living on your local disk has no network path to Firebase on its own. Something with both kinds of access has to carry the data across; pasting into the app yourself is the zero-assistant way to do that.

@@ -85,6 +85,7 @@
   .import-status{font-size:12px;}
   .import-status.ok{color:var(--accent);}
   .import-status.err{color:var(--warn);}
+  .import-hint{font-size:11px; color:var(--accent); background:rgba(0,0,0,.03); border-radius:6px; padding:6px 8px; margin:2px 0 6px;}
 
   .track-card{
     background:var(--paper); border:1px solid var(--line); border-radius:16px;
@@ -205,7 +206,8 @@
 
   <div class="settings-panel" id="settingsPanel">
     <h3>Load this week's run</h3>
-    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
+    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, <code>wantList</code>, <code>adIntake</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
+    <div class="import-hint" id="importHint"></div>
     <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":0},"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
     <div class="settings-row">
       <button class="btn primary" onclick="importWeek()">Load this week</button>
@@ -661,6 +663,9 @@ function render(){
   document.getElementById('phaseReadiness').textContent = computeReadiness();
 
   document.getElementById('settingsPanel').classList.toggle('on', _settingsOpen);
+  var hint = importHintForPhase(idx);
+  document.getElementById('importHint').textContent = hint.text;
+  document.getElementById('importBox').placeholder = hint.placeholder;
 
   document.getElementById('phaseBodyRoot').innerHTML = renderPhaseBody();
   document.getElementById('advanceRoot').innerHTML = (idx < PHASE_NAMES.length - 1)
@@ -668,6 +673,28 @@ function render(){
     : '';
 
   document.getElementById('historyRoot').innerHTML = renderHistory();
+}
+
+// Phase-aware import guidance (added 2026-12-03, at Chris's request): the
+// "Load this week" box is one generic paste field regardless of which
+// phase you're viewing, which made it easy to assume it always wants
+// pantry-shaped JSON. This just tells you, and shows you, the shape most
+// relevant to the phase you're actually on — it doesn't change what
+// importWeek() accepts (still any mix of week/pantry/wantList/adIntake/
+// tracks in one paste).
+function importHintForPhase(idx){
+  if(idx === 0) return { text: "You're on Pantry Check — paste a pantry object (items/candidates).",
+    placeholder: '{"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]}}' };
+  if(idx === 1) return { text: "You're on Ad Intake — paste adIntake once the ad's in, or wantList if skipping it this week.",
+    placeholder: '{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}' };
+  if(idx === 2) return { text: "Item Picker has no structured data here — paste {\"week\":{\"phaseIndex\":3}} to jump to Recipe Picker, or use the dot stepper above.",
+    placeholder: '{"week":{"phaseIndex":3}}' };
+  if(idx === 3) return { text: "You're on Recipe Picker — paste a tracks object (dinner/lunch/personal, each with summary/detail/rows).",
+    placeholder: '{"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}' };
+  if(idx === 4) return { text: "Cart Build + Prep Plan has no structured data here — that detail lives in the OneDrive weekly folder.",
+    placeholder: '{"week":{"phaseIndex":5}}' };
+  return { text: "Order & Pickup / Follow-Up has no structured data here — tracked in the vault's Grocery pickup log.",
+    placeholder: '{"week":{"phaseIndex":0}}' };
 }
 
 // Phase-specific body — what's actually relevant differs by phase instead
