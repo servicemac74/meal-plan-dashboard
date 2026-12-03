@@ -132,6 +132,18 @@
     width:100%; box-sizing:border-box; min-height:52px; resize:vertical; border:1px solid var(--line);
     border-radius:10px; padding:8px 10px; font-size:12.5px; font-family:inherit; color:var(--ink);
   }
+  .change-req-list{display:flex; flex-direction:column; gap:4px; margin:6px 0;}
+  .change-req-row{
+    display:flex; align-items:flex-start; gap:6px; font-size:12px; padding:6px 8px;
+    border:1px solid var(--line); border-radius:8px; cursor:pointer; background:var(--paper);
+  }
+  .change-req-row.resolved{opacity:.55;}
+  .change-req-row.resolved .change-req-text{text-decoration:line-through;}
+  .change-req-check{flex:0 0 auto; font-size:13px; line-height:1.3; color:var(--accent);}
+  .change-req-row.resolved .change-req-check{color:var(--muted2);}
+  .change-req-text{flex:1 1 auto; color:var(--ink); line-height:1.35;}
+  .change-req-date{flex:0 0 auto; font-size:10.5px; color:var(--muted2); white-space:nowrap;}
+  .change-req-add{display:flex; flex-direction:column; gap:6px; margin:4px 0;}
   .track-footer{
     display:flex; align-items:center; justify-content:space-between; padding-top:8px;
     border-top:1px solid #F0ECE0; flex-wrap:wrap; gap:8px;
@@ -144,6 +156,7 @@
     font-size:14px; line-height:1; cursor:pointer;
   }
   .weeks-val{font-size:12.5px; font-weight:700; min-width:12px; text-align:center;}
+  .track-footer-hint{font-size:10.5px; color:var(--muted2); line-height:1.3; margin-top:4px; width:100%;}
 
   .save-bar{
     display:flex; flex-direction:column; gap:6px; align-items:stretch; margin:4px 0 18px;
@@ -206,7 +219,7 @@
 
   <div class="settings-panel" id="settingsPanel">
     <h3>Load this week's run</h3>
-    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, <code>wantList</code>, <code>adIntake</code>, <code>orderPickup</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
+    <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, <code>wantList</code>, <code>adIntake</code>, <code>cartBuild</code>, <code>mealVisualizers</code>, <code>orderPickup</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
     <div class="import-hint" id="importHint"></div>
     <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":0},"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
     <div class="settings-row">
@@ -264,16 +277,28 @@
 //             renderPhaseBody(), which reads that as calm/expected, not a
 //             problem. Added when that week's real ad comes in.
 //   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
-//              summary, detail, rows:[{heading,text,meta}], note, include, weeksAhead } },
+//              summary, detail, rows:[{heading,text,meta}], changeRequests:
+//              [{text,requestedAt,resolved,resolvedAt}], include, weeksAhead } }
+//             — changeRequests is an append-only "Needs changes" log (replaced
+//             a single overwritable note in v8) so Chris can tell whether a
+//             specific request was actually read and acted on, not just see
+//             whatever note happened to survive the last paste.
+//   cartBuild: { listBuilt, cartPopulated, note } — Cart Build + Prep Plan
+//             checkpoint flags, same glance-able-summary pattern as
+//             orderPickup; the Kroger cart's actual contents stay external.
+//   mealVisualizers: { dinner|lunch|personal: { generatedUrl, generatedAt } }
+//             — one PDF link per track, populated by whichever session built
+//             it (vault spec §3.x). This app never generates them itself.
 //   orderPickup: { orderPlacedAt, pickupDate, pickupVerifiedAt, followUpNeeded,
 //             note } — Order & Pickup / Follow-Up checkpoint flags. A glance-able
 //             summary only; the full per-ingredient record stays in the vault's
 //             Grocery pickup log (Process.md's "Alpha purchasing checkpoints").
 //   history:  [ { weekLabel, dateRange, archivedAt, tracks:{ <id>:{status,weeksAhead} } } ],
-//   weeks:    { <weekId>: { week, pantry, wantList, adIntake, tracks, orderPickup } }
-//             — every week ever filed, keyed by a computed id (ISO year-week, e.g.
-//             "2026-W49"), INCLUDING whichever one the top-level fields
-//             above currently mirror. currentWeekId says which one that is.
+//   weeks:    { <weekId>: { week, pantry, wantList, adIntake, tracks, cartBuild,
+//             mealVisualizers, orderPickup } } — every week ever filed, keyed
+//             by a computed id (ISO year-week, e.g. "2026-W49"), INCLUDING
+//             whichever one the top-level fields above currently mirror.
+//             currentWeekId says which one that is.
 //   currentWeekId: string — which key of `weeks` the flat fields above mirror.
 // }
 // Added 2026-12-02 (multi-week navigation): the top-level week/pantry/
@@ -327,7 +352,16 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // precedent as the 2026-12-01 manual savedAt fix (see the vault spec's
 // Captured log). If you ever find a stray phaseIndex 4/5 that predates
 // 2026-12-03, it's almost certainly still using the OLD meaning.
-var SCHEMA_VERSION = 7;
+// v8 (2026-12-03): three changes from Chris using the app live on Week
+// 49/50 — (1) track.note (single, overwritable) became track.changeRequests
+// (append-only log with a resolved flag per entry) so he can tell whether a
+// specific requested change was actually acted on; old non-empty `note`
+// values seed one unresolved entry so nothing already typed is lost. (2)
+// added STATE.cartBuild (Kroger list-built/cart-populated checkpoint flags,
+// same pattern as orderPickup). (3) added STATE.mealVisualizers (one
+// generated-PDF link per track, shown once the 3 Recipe Picker tracks are
+// approved and an LLM session has pushed the link).
+var SCHEMA_VERSION = 8;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -433,7 +467,7 @@ function defaultState(){
           {heading:"Sat", text:"Coconut chicken curry with rice", meta:"~480 cal"},
           {heading:"Sun", text:"Cheddar, pepper & pea frittata with biscuits", meta:"~495 cal"}
         ],
-        note: "", include: true, weeksAhead: 1
+        changeRequests: [], include: true, weeksAhead: 1
       },
       lunch: {
         label: "Kids' Lunch", status: "proposed",
@@ -444,7 +478,7 @@ function defaultState(){
           {heading:"Snack", text:"Goldfish or classic potato chips", meta:""},
           {heading:"Side", text:"1 mini raisin pack + 1 applesauce cup", meta:"~10 of each on hand"}
         ],
-        note: "", include: true, weeksAhead: 1
+        changeRequests: [], include: true, weeksAhead: 1
       },
       personal: {
         label: "Personal Plan (Chris)", status: "proposed",
@@ -459,9 +493,11 @@ function defaultState(){
           {heading:"Sat", text:"B: Peanut butter raisin oats · L: Leftover beef tacos", meta:"1,790 cal"},
           {heading:"Sun", text:"B: Peanut butter bagel and yogurt · L: Leftover coconut chicken bowl", meta:"1,810 cal"}
         ],
-        note: "", include: true, weeksAhead: 1
+        changeRequests: [], include: true, weeksAhead: 1
       }
     },
+    cartBuild: { listBuilt: false, cartPopulated: false, note: "" },
+    mealVisualizers: { dinner: {generatedUrl:"", generatedAt:""}, lunch: {generatedUrl:"", generatedAt:""}, personal: {generatedUrl:"", generatedAt:""} },
     orderPickup: { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" },
     history: []
   };
@@ -484,15 +520,32 @@ function _fbArr(val){
   return [];
 }
 
+// v8 (2026-12-03): track.note (a single, silently-overwritable field) became
+// track.changeRequests (an append-only log) — Chris's call: a "Needs changes"
+// note he typed would get clobbered by the next paste with no way to tell
+// whether an LLM session had actually read and acted on it. Old saved data
+// with a non-empty `note` and no `changeRequests` seeds one unresolved entry
+// from it, so nothing already typed (e.g. Week 49 dinner's Saturday note) is
+// silently dropped.
 function normalizeTrack(t, fallbackLabel){
   t = t || {};
+  var changeRequests = (t.changeRequests !== undefined)
+    ? _fbArr(t.changeRequests).map(function(c){
+        return {
+          text: String(c.text || ""),
+          requestedAt: String(c.requestedAt || ""),
+          resolved: !!c.resolved,
+          resolvedAt: String(c.resolvedAt || "")
+        };
+      })
+    : (t.note ? [{ text: String(t.note), requestedAt: "", resolved: false, resolvedAt: "" }] : []);
   return {
     label: t.label || fallbackLabel,
     status: (t.status === "approved" || t.status === "needs") ? t.status : "proposed",
     summary: String(t.summary || ""),
     detail: String(t.detail || ""),
     rows: _fbArr(t.rows).map(function(r){ return {heading:String(r.heading||""), text:String(r.text||""), meta:String(r.meta||"")}; }),
-    note: String(t.note || ""),
+    changeRequests: changeRequests,
     include: t.include !== false,
     weeksAhead: (typeof t.weeksAhead === "number" && t.weeksAhead >= 1) ? Math.min(4, t.weeksAhead) : 1
   };
@@ -542,6 +595,35 @@ function normalizeOrderPickup(o){
   };
 }
 
+// Cart Build checkpoint flags (added 2026-12-03, Chris's call) — same
+// glance-able-summary pattern as orderPickup, not the full Kroger cart
+// contents. `listBuilt`/`cartPopulated` are plain booleans for now (a
+// single Kroger list) — multi-store lists (Walmart, etc.) are a real
+// direction Chris mentioned but not something to build ahead of being asked.
+function normalizeCartBuild(c){
+  c = c || {};
+  return {
+    listBuilt: !!c.listBuilt,
+    cartPopulated: !!c.cartPopulated,
+    note: String(c.note || "")
+  };
+}
+
+// Meal Visualizers generated-PDF links (added 2026-12-03) — one per track,
+// populated by whichever session builds the PDF (see the vault spec's
+// §3.x Generation logic) pushing its shareable link back via REST PATCH.
+// This card never generates anything itself (same "reviews, never writes"
+// rule as everywhere else in this app) — it only shows what already exists.
+function normalizeMealVisualizers(m){
+  m = m || {};
+  var out = {};
+  TRACK_IDS.forEach(function(id){
+    var v = m[id] || {};
+    out[id] = { generatedUrl: String(v.generatedUrl || ""), generatedAt: String(v.generatedAt || "") };
+  });
+  return out;
+}
+
 function normalizeWeekMeta(w, seed){
   return {
     label: String((w && w.label) || seed.label),
@@ -559,6 +641,8 @@ function normalizeWeekEntry(w, seed){
     wantList: normalizeWantList(w.wantList),
     adIntake: normalizeAdIntake(w.adIntake),
     tracks: tracks,
+    cartBuild: normalizeCartBuild(w.cartBuild),
+    mealVisualizers: normalizeMealVisualizers(w.mealVisualizers),
     orderPickup: normalizeOrderPickup(w.orderPickup)
   };
 }
@@ -573,7 +657,7 @@ function normalizeWeeksTable(raw, seed){
 function normalizeState(data){
   data = data || {};
   var seed = defaultState();
-  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, adIntake:data.adIntake, tracks:data.tracks, orderPickup:data.orderPickup}, seed);
+  var active = normalizeWeekEntry({week:data.week, pantry:data.pantry, wantList:data.wantList, adIntake:data.adIntake, tracks:data.tracks, cartBuild:data.cartBuild, mealVisualizers:data.mealVisualizers, orderPickup:data.orderPickup}, seed);
   var weeksTable = normalizeWeeksTable(data.weeks, seed);
   var currentWeekId = String(data.currentWeekId || computeWeekId(active.week));
   weeksTable[currentWeekId] = active; // the active slate is always also filed
@@ -583,6 +667,8 @@ function normalizeState(data){
     wantList: active.wantList,
     adIntake: active.adIntake,
     tracks: active.tracks,
+    cartBuild: active.cartBuild,
+    mealVisualizers: active.mealVisualizers,
     orderPickup: active.orderPickup,
     history: _fbArr(data.history).slice(0, HISTORY_CAP),
     weeks: weeksTable,
@@ -624,7 +710,7 @@ function currentFlatSnapshot(){
   // reference to STATE.tracks/pantry/wantList, or later blanking/editing
   // the active week (e.g. applyIncomingWeekIdentity) silently corrupts
   // whatever was just "filed" under the outgoing week's id too.
-  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: STATE.tracks, orderPickup: STATE.orderPickup }));
+  return JSON.parse(JSON.stringify({ week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, tracks: STATE.tracks, cartBuild: STATE.cartBuild, mealVisualizers: STATE.mealVisualizers, orderPickup: STATE.orderPickup }));
 }
 function syncActiveIntoWeeksTable(){
   var id = STATE.currentWeekId || computeWeekId(STATE.week);
@@ -635,7 +721,7 @@ function syncActiveIntoWeeksTable(){
 function loadWeekIntoFlat(id){
   var w = STATE.weeks[id];
   if(!w) return false;
-  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.adIntake = w.adIntake; STATE.tracks = w.tracks; STATE.orderPickup = w.orderPickup;
+  STATE.week = w.week; STATE.pantry = w.pantry; STATE.wantList = w.wantList; STATE.adIntake = w.adIntake; STATE.tracks = w.tracks; STATE.cartBuild = w.cartBuild; STATE.mealVisualizers = w.mealVisualizers; STATE.orderPickup = w.orderPickup;
   STATE.currentWeekId = id;
   return true;
 }
@@ -644,6 +730,8 @@ function blankFlatForWeek(weekMeta){
   STATE.pantry = { capturedAt: "", items: [], candidates: [] };
   STATE.wantList = { capturedAt: "", items: [] };
   STATE.adIntake = { capturedAt: "", items: [] };
+  STATE.cartBuild = { listBuilt: false, cartPopulated: false, note: "" };
+  STATE.mealVisualizers = { dinner: {generatedUrl:"", generatedAt:""}, lunch: {generatedUrl:"", generatedAt:""}, personal: {generatedUrl:"", generatedAt:""} };
   STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
@@ -725,7 +813,7 @@ function render(){
 // pantry-shaped JSON. This just tells you, and shows you, the shape most
 // relevant to the phase you're actually on — it doesn't change what
 // importWeek() accepts (still any mix of week/pantry/wantList/adIntake/
-// orderPickup/tracks in one paste).
+// cartBuild/mealVisualizers/orderPickup/tracks in one paste).
 function importHintForPhase(idx){
   if(idx === 0) return { text: "You're on Pantry Check — paste a pantry object (items/candidates).",
     placeholder: '{"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]}}' };
@@ -735,10 +823,10 @@ function importHintForPhase(idx){
     placeholder: '{"week":{"phaseIndex":3}}' };
   if(idx === 3) return { text: "You're on Recipe Picker — paste a tracks object (dinner/lunch/personal, each with summary/detail/rows).",
     placeholder: '{"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}' };
-  if(idx === 4) return { text: "Meal Visualizers has no structured data here — the printed organizers themselves live in the vault's weekly folder (see the meal-plan-pipeline spec, §3.x). Paste {\"week\":{\"phaseIndex\":5}} to move on, or use the dot stepper above.",
-    placeholder: '{"week":{"phaseIndex":5}}' };
-  if(idx === 5) return { text: "Cart Build + Prep Plan has no structured data here — that detail lives in the OneDrive weekly folder.",
-    placeholder: '{"week":{"phaseIndex":6}}' };
+  if(idx === 4) return { text: "You're on Meal Visualizers — paste mealVisualizers with the generated PDF's link once it exists (the organizers themselves live in the vault's weekly folder, meal-plan-pipeline spec §3.x).",
+    placeholder: '{"mealVisualizers":{"dinner":{"generatedUrl":"https://1drv.ms/...","generatedAt":"2026-12-07"}}}' };
+  if(idx === 5) return { text: "You're on Cart Build + Prep Plan — paste cartBuild once the Kroger list/cart checkpoints are known; full cart contents stay in the OneDrive weekly folder.",
+    placeholder: '{"cartBuild":{"listBuilt":true,"cartPopulated":false,"note":""}}' };
   return { text: "You're on Order & Pickup / Follow-Up — paste orderPickup with whichever checkpoints are known.",
     placeholder: '{"orderPickup":{"orderPlacedAt":"2026-12-07","pickupDate":"Dec 9, 4pm","pickupVerifiedAt":"","followUpNeeded":false,"note":""}}' };
 }
@@ -765,13 +853,59 @@ function renderPhaseBody(){
     return renderStatusCard('Item Picker', "Printed and sent out — waiting on the family's marked-up sheet back.");
   }
   if(idx === 3) return TRACK_IDS.map(renderTrackCard).join(''); // Recipe Picker
-  if(idx === 4){ // Meal Visualizers
-    return renderStatusCard('Meal Visualizers', "Printed weekly organizers, built once recipes are approved — lives in the vault's weekly folder (meal-plan-pipeline spec §3.x), not here.");
-  }
-  if(idx === 5){ // Cart Build + Prep Plan
-    return renderStatusCard('Cart Build + Prep Plan', "Happens in the Kroger/Samsung Food browser session — cart and prep plan detail live in the OneDrive weekly folder.");
-  }
+  if(idx === 4) return renderMealVisualizersCard(); // Meal Visualizers
+  if(idx === 5) return renderCartBuildCard(); // Cart Build + Prep Plan
   return renderOrderPickupCard(); // idx === 6
+}
+
+// Meal Visualizers (added 2026-12-03, Chris's call: "ready to generate" is
+// just the 3 Recipe Picker tracks being approved — no separate ingredients/
+// Samsung-readiness tracking for now). This app never generates the PDFs
+// itself (same "reviews, never writes" rule as everywhere else) — it only
+// shows a link once an LLM session that built one pushes it via REST PATCH.
+function renderMealVisualizersCard(){
+  var notApproved = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status !== 'approved'; });
+  if(notApproved.length){
+    var names = notApproved.map(function(id){ return STATE.tracks[id].label; }).join(', ');
+    return renderStatusCard('Meal Visualizers', "Waiting on Recipe Picker approval for: " + names + " — visualizers can't be built until all three tracks are approved.");
+  }
+  var rowsHtml = TRACK_IDS.map(function(id){
+    var v = STATE.mealVisualizers[id];
+    var label = STATE.tracks[id].label;
+    var valueHtml = v.generatedUrl
+      ? '<a href="'+esc(v.generatedUrl)+'" target="_blank" rel="noopener">Open PDF</a>' + (v.generatedAt ? ' &middot; '+esc(v.generatedAt) : '')
+      : 'Not generated yet';
+    return '<div class="pantry-item-row"><div class="pantry-item-name">'+esc(label)+': <span class="pantry-item-notes">'+valueHtml+'</span></div></div>';
+  }).join('');
+  return '' +
+  '<div class="track-card pantry-card">' +
+    '<div class="track-head"><div class="track-label">Meal Visualizers</div></div>' +
+    rowsHtml +
+    '<div class="pantry-empty" style="margin-top:8px;">Generated by an LLM session per the vault\'s meal-plan-pipeline spec (&sect;3.x) — this just shows the link once it exists.</div>' +
+  '</div>';
+}
+
+// Cart Build + Prep Plan checkpoint flags (added 2026-12-03, Chris's call) —
+// same pattern as orderPickup: a glance-able "has the Kroger list/cart been
+// built" signal, not the cart's actual contents. Pure display — set via an
+// external REST PATCH (typically from the live Kroger ordering session),
+// same as every other checkpoint field in this app.
+function renderCartBuildCard(){
+  var c = STATE.cartBuild;
+  var rows = [
+    ['Kroger list built', c.listBuilt ? 'Yes' : 'Not yet'],
+    ['Cart populated', c.cartPopulated ? 'Yes' : 'Not yet']
+  ];
+  var rowsHtml = rows.map(function(r){
+    return '<div class="pantry-item-row"><div class="pantry-item-name">'+esc(r[0])+': <span class="pantry-item-notes">'+esc(r[1])+'</span></div></div>';
+  }).join('');
+  return '' +
+  '<div class="track-card pantry-card">' +
+    '<div class="track-head"><div class="track-label">Cart Build + Prep Plan</div></div>' +
+    rowsHtml +
+    (c.note ? '<div class="pantry-item-row"><div class="pantry-item-name">Note: <span class="pantry-item-notes">'+esc(c.note)+'</span></div></div>' : '') +
+    '<div class="pantry-empty" style="margin-top:8px;">Prep plan detail and the full cart contents live in the OneDrive weekly folder.</div>' +
+  '</div>';
 }
 
 // Order & Pickup / Follow-Up — a small checkpoint checklist (added
@@ -807,8 +941,8 @@ function renderStatusCard(title, text){
 
 // Small, non-loud "what isn't ready yet" cue (Chris's call, 2026-12-02):
 // never gates the Advance button, just a muted line under the phase name.
-// Phases with nothing meaningful to count (Item Picker, Meal Visualizers,
-// Cart Build) return '' and the line just doesn't show.
+// Phases with nothing meaningful to count (Item Picker) return '' and the
+// line just doesn't show.
 function computeReadiness(){
   if(weekIsEmpty()) return ''; // the empty-state card already says everything's empty
   var idx = STATE.week.phaseIndex;
@@ -824,6 +958,17 @@ function computeReadiness(){
   if(idx === 3){
     var n = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status === 'approved'; }).length;
     return n + ' of ' + TRACK_IDS.length + ' tracks approved';
+  }
+  if(idx === 4){
+    var approved = TRACK_IDS.filter(function(id){ return STATE.tracks[id].status === 'approved'; }).length;
+    if(approved < TRACK_IDS.length) return approved + ' of ' + TRACK_IDS.length + ' tracks approved — not ready yet';
+    var generated = TRACK_IDS.filter(function(id){ return STATE.mealVisualizers[id].generatedUrl; }).length;
+    return generated + ' of ' + TRACK_IDS.length + ' PDFs generated';
+  }
+  if(idx === 5){
+    var c = STATE.cartBuild;
+    var n2 = [c.listBuilt, c.cartPopulated].filter(Boolean).length;
+    return n2 + ' of 2 checkpoints logged';
   }
   if(idx === 6){
     var o = STATE.orderPickup;
@@ -955,7 +1100,13 @@ function renderTrackCard(id){
       '<button class="chip-btn approve'+(t.status==="approved"?" on":"")+'" onclick="setTrackStatus(\''+id+'\',\'approved\')">Approve</button>' +
       '<button class="chip-btn needs'+(t.status==="needs"?" on":"")+'" onclick="setTrackStatus(\''+id+'\',\'needs\')">Needs changes</button>' +
     '</div>' +
-    (t.status==="needs" ? '<textarea class="note-area" placeholder="What should change?" onchange="setTrackNote(\''+id+'\',this.value)">'+esc(t.note)+'</textarea>' : '') +
+    renderChangeRequestsList(id, t) +
+    (t.status==="needs" ? (
+      '<div class="change-req-add">' +
+        '<textarea class="note-area" id="newNote-'+id+'" placeholder="What should change?"></textarea>' +
+        '<button class="chip-btn approve" onclick="addTrackChangeRequest(\''+id+'\')">Add change request</button>' +
+      '</div>'
+    ) : '') +
     '<div class="track-footer">' +
       '<label class="include-label"><input type="checkbox" '+(t.include?'checked':'')+' onchange="setTrackInclude(\''+id+'\',this.checked)"><span>Include next run</span></label>' +
       '<div class="weeks-ctrl">' +
@@ -964,8 +1115,29 @@ function renderTrackCard(id){
         '<span class="weeks-val">'+t.weeksAhead+'</span>' +
         '<button class="step-btn" onclick="stepWeeks(\''+id+'\',1)" aria-label="Increase">+</button>' +
       '</div>' +
+      '<div class="track-footer-hint">These set the scope for the <em>next</em> pipeline run, not this week — uncheck "Include" to skip this track next time, or raise "weeks ahead" to plan it further out in one go.</div>' +
     '</div>' +
   '</div>';
+}
+
+// Append-only "Needs changes" log (added 2026-12-03, replacing a single
+// overwritable note) — Chris's call: he needs to tell, after a later LLM
+// pass updates this track, whether THIS specific request was actually read
+// and acted on, not just see a note field that already got clobbered by
+// the next paste. Resolved is toggled either by Chris tapping the row, or
+// by an LLM session setting it via PATCH once it makes the matching edit
+// (see meal-plan-pipeline/AGENTS.md). Shown whenever any requests exist,
+// even after the track is re-approved, so the history stays visible.
+function renderChangeRequestsList(id, t){
+  if(!t.changeRequests.length) return '';
+  var rows = t.changeRequests.map(function(c, i){
+    return '<div class="change-req-row'+(c.resolved?' resolved':'')+'" onclick="toggleChangeRequestResolved(\''+id+'\','+i+')">' +
+      '<span class="change-req-check">'+(c.resolved?'&#10003;':'&#9675;')+'</span>' +
+      '<span class="change-req-text">'+esc(c.text)+'</span>' +
+      (c.requestedAt ? '<span class="change-req-date">'+esc(c.requestedAt)+'</span>' : '') +
+    '</div>';
+  }).join('');
+  return '<div class="change-req-list">'+rows+'</div>';
 }
 
 function renderHistory(){
@@ -1001,7 +1173,20 @@ function setTrackStatus(id, status){
   t.status = (t.status === status) ? "proposed" : status;
   persist();
 }
-function setTrackNote(id, value){ STATE.tracks[id].note = value; persist(); }
+function addTrackChangeRequest(id){
+  var el = document.getElementById('newNote-'+id);
+  var text = ((el && el.value) || '').trim();
+  if(!text) return;
+  STATE.tracks[id].changeRequests.unshift({ text: text, requestedAt: new Date().toISOString().slice(0,10), resolved: false, resolvedAt: "" });
+  persist();
+}
+function toggleChangeRequestResolved(id, i){
+  var c = STATE.tracks[id].changeRequests[i];
+  if(!c) return;
+  c.resolved = !c.resolved;
+  c.resolvedAt = c.resolved ? new Date().toISOString().slice(0,10) : "";
+  persist();
+}
 function setTrackInclude(id, checked){ STATE.tracks[id].include = checked; persist(); }
 function stepWeeks(id, delta){
   var t = STATE.tracks[id];
@@ -1060,6 +1245,14 @@ function importWeek(){
     STATE.adIntake = normalizeAdIntake(data.adIntake);
     loaded.push('adIntake');
   }
+  if(data.cartBuild){
+    STATE.cartBuild = normalizeCartBuild(data.cartBuild);
+    loaded.push('cartBuild');
+  }
+  if(data.mealVisualizers){
+    STATE.mealVisualizers = normalizeMealVisualizers(Object.assign({}, STATE.mealVisualizers, data.mealVisualizers));
+    loaded.push('mealVisualizers');
+  }
   if(data.orderPickup){
     STATE.orderPickup = normalizeOrderPickup(data.orderPickup);
     loaded.push('orderPickup');
@@ -1068,17 +1261,17 @@ function importWeek(){
     var incoming = data.tracks && data.tracks[id];
     if(!incoming) return;
     var label = STATE.tracks[id].label;
-    STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", note: "", include: true, weeksAhead: 1}), label);
+    STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", changeRequests: [], include: true, weeksAhead: 1}), label);
     loaded.push(id);
   });
-  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", "wantList", "adIntake", "orderPickup", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
+  if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", "wantList", "adIntake", "cartBuild", "mealVisualizers", "orderPickup", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
   persist();
   setImportStatus('Loaded: ' + loaded.join(', ') + '. Close this panel to review.', true);
   document.getElementById('importBox').value = '';
 }
 
 function copyStateJson(){
-  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, orderPickup: STATE.orderPickup, tracks: {} };
+  var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, cartBuild: STATE.cartBuild, mealVisualizers: STATE.mealVisualizers, orderPickup: STATE.orderPickup, tracks: {} };
   TRACK_IDS.forEach(function(id){
     var t = STATE.tracks[id];
     payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
@@ -1207,6 +1400,8 @@ function resetWeek(keepInputs){
     STATE.pantry = { capturedAt: "", items: [], candidates: [] };
     STATE.wantList = { capturedAt: "", items: [] };
     STATE.adIntake = { capturedAt: "", items: [] };
+    STATE.cartBuild = { listBuilt: false, cartPopulated: false, note: "" };
+    STATE.mealVisualizers = { dinner: {generatedUrl:"", generatedAt:""}, lunch: {generatedUrl:"", generatedAt:""}, personal: {generatedUrl:"", generatedAt:""} };
     STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
   }
   TRACK_IDS.forEach(function(id){
@@ -1275,6 +1470,8 @@ var FB = (function(){
       pantry: STATE.pantry,
       wantList: STATE.wantList,
       adIntake: STATE.adIntake,
+      cartBuild: STATE.cartBuild,
+      mealVisualizers: STATE.mealVisualizers,
       orderPickup: STATE.orderPickup,
       tracks: STATE.tracks,
       history: STATE.history,
