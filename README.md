@@ -49,7 +49,7 @@ Three ways to actually get data in, same shape of data in all three:
    Content-Type: application/json
 
    {
-     "version": 8,
+     "version": 9,
      "savedAt": "2026-12-07T18:00:00.000Z",
      "pantry": { "capturedAt": "2026-12-07", "items": [ {"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""} ], "candidates": ["Chicken and rice bowls — uses: rice, chicken"] },
      "week": { "label": "Week 50", "dateRange": "Dec 7–13, 2026", "phaseIndex": 0 },
@@ -77,11 +77,31 @@ The gear-icon panel has a second, separate box just for this — not the structu
 
 To clear an existing want list, use the main "Load this week" JSON box with `{"wantList":{"items":[]}}` — the dedicated want-list box treats zero parsed items as a mistake (nothing pasted, or unparseable text), not a clear-it request.
 
-## Ad Intake format (added 2026-12-03)
+## Ad Intake format (added 2026-12-03; source uploads added 2026-12-04)
 
-Added at Chris's request to close a real gap: he may pre-seed weeks well ahead of their actual date, and "haven't gotten that week's ad yet" is normal in that case, not a problem — but he still needed a way to tell "no ad yet" apart from "no ad will be used, see want list instead," and to add the real ad in later once that week comes around. `adIntake` is the curated ad itself — same shape as `wantList` (`{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}`), pasted into the same main "Load this week" JSON box, for whichever week it belongs to (page `‹ ›` to that week first, or include a matching `week` block in the same paste).
+Added at Chris's request to close a real gap: he may pre-seed weeks well ahead of their actual date, and "haven't gotten that week's ad yet" is normal in that case, not a problem — but he still needed a way to tell "no ad yet" apart from "no ad will be used, see want list instead," and to add the real ad in later once that week comes around. `adIntake.items` is the curated ad itself — same shape as `wantList` (`{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}`), pasted into the same main "Load this week" JSON box, for whichever week it belongs to (page `‹ ›` to that week first, or include a matching `week` block in the same paste).
 
-Precedence when the Ad Intake phase renders: `adIntake` (if it has items) → `wantList` (if it has items, same as before) → a plain "No ad captured yet for this week — add it in once it's out" message. That fallback message is intentionally calm/non-alarming — absent is the expected state for a week planned far in advance, not an error.
+Precedence when the Ad Intake phase renders: `adIntake.items` (if it has items) → `wantList` (if it has items, same as before) → a plain "No ad captured yet for this week — add it in once it's out" message. That fallback message is intentionally calm/non-alarming — absent is the expected state for a week planned far in advance, not an error.
+
+### Ad Intake source material — upload a file or paste a link (v9, 2026-12-04)
+
+Before `items` exists, the Ad Intake phase now shows an always-visible "source material" card where Chris can actually get the raw ad into the system from his phone, instead of only pasting already-curated JSON:
+
+- **Upload a file** (PDF, photo) — goes straight to this app's dedicated Firebase Storage bucket, under `ad-intake/<timestamp>-<sanitized filename>`. The resulting record (`adIntake.sources`) carries `kind:"file"`, the Storage path, a download URL, the original filename, and size.
+- **Paste a link** — a vendor's sale page, an emailed ad URL, anything a browser-based session can read without a file. Stored as `kind:"link"` with just the `url`.
+
+Both kinds accept an optional note (shown next to the entry, e.g. "weekly ad" or "produce flyer"). Removing a source (the card's own "Remove" button) also deletes the file from Storage if it was a file — nothing is left orphaned in the bucket.
+
+**This is raw input, not the curated list** — same "read-only context, no approval gate" rule as `pantry`/`wantList` (AGENTS.md rule 9). The app never reads or transcribes the file itself; that's still a chat session's job (vault spec §4). The bridge: `MAC-APPS-LOCAL-OPS/meal-plan-dashboard-export/export-ad-intake.ps1` pulls any file sources down into the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/week XX - ad-intake/` folder (and writes any link sources to a small text file alongside them), so whichever assistant does the actual ad-reading finds it in the same place a manually-dropped ad PDF would have gone.
+
+`adIntake.sources` shape:
+```json
+{"adIntake":{"sources":[
+  {"id":"src-1-...","kind":"file","url":"https://firebasestorage.googleapis.com/...","storagePath":"ad-intake/1733...-weekly-ad.pdf","originalName":"weekly-ad.pdf","size":482913,"note":"","addedAt":"2026-12-04T13:00:00.000Z"},
+  {"id":"src-2-...","kind":"link","url":"https://www.kroger.com/weeklyad","storagePath":"","originalName":"","size":0,"note":"emailed link","addedAt":"2026-12-04T13:05:00.000Z"}
+]}}
+```
+A REST `PATCH` can add a `kind:"link"` source the same way the app's own UI does (no Storage upload needed for a link) — but adding a `kind:"file"` source this way only makes sense if the file already exists at that `storagePath` in Storage; pushing a `file` record with a URL that doesn't actually resolve just leaves a broken link in the card.
 
 ## Order & Pickup format (added 2026-12-03)
 
@@ -154,7 +174,8 @@ STATE = {
   week:     { label, dateRange, phaseIndex },   // phaseIndex 0-6, see PHASE_NAMES in index.html
   pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
   wantList: { capturedAt, items:[{item,category,notes}] },
-  adIntake: { capturedAt, items:[{item,category,notes}] },   // the curated ad itself — see "Ad Intake format"
+  adIntake: { capturedAt, items:[{item,category,notes}],
+              sources:[{id,kind,url,storagePath,originalName,size,note,addedAt}] },   // items = curated ad; sources = raw upload/link — see "Ad Intake format"
   tracks:   {
     dinner:   { label, status, summary, detail, rows:[{heading,text,meta}],
                 changeRequests:[{text,requestedAt,resolved,resolvedAt}], include, weeksAhead },

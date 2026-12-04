@@ -260,6 +260,7 @@
 <!-- Firebase SDK (compat) -->
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
 <script>
 // ============================================================================
@@ -270,12 +271,24 @@
 //   wantList: { capturedAt, items:[{item,category,notes}] } — an alternative
 //             Ad Intake input for a week with no Kroger ad; raw, uncategorized
 //             by default (categorizing is Ad Intake's job, same as with an ad).
-//   adIntake: { capturedAt, items:[{item,category,notes}] } — the curated
-//             Kroger ad itself, once Ad Intake has actually run for this
-//             week. Absent/empty is normal for a week planned far ahead
-//             ("haven't gotten that week's ad yet") — see Ad Intake in
-//             renderPhaseBody(), which reads that as calm/expected, not a
-//             problem. Added when that week's real ad comes in.
+//   adIntake: { capturedAt, items:[{item,category,notes}], sources:[{id,
+//             kind,url,storagePath,originalName,size,note,addedAt}] } —
+//             `items` is the curated Kroger ad itself, once Ad Intake has
+//             actually run for this week. Absent/empty is normal for a week
+//             planned far ahead ("haven't gotten that week's ad yet") — see
+//             Ad Intake in renderPhaseBody(), which reads that as calm/
+//             expected, not a problem. Added when that week's real ad comes
+//             in. `sources` (added v9, 2026-12-04) is the RAW material that
+//             produces `items` — an uploaded PDF/photo (kind:"file", in
+//             Firebase Storage under ad-intake/, storagePath+url set) or a
+//             pasted vendor link (kind:"link", url only) — captured from the
+//             phone before anyone has transcribed it into `items`. A pull-down
+//             script (MAC-APPS-LOCAL-OPS/meal-plan-dashboard-export/
+//             export-ad-intake.ps1) fetches file sources into the OneDrive
+//             Meal Plan Pipeline folder so the vault spec's §4 process (an
+//             LLM reading the ad as a document/image) can run on it — this
+//             app never reads or transcribes the file itself, same "reviews,
+//             never writes" rule as everywhere else.
 //   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], changeRequests:
 //              [{text,requestedAt,resolved,resolvedAt}], include, weeksAhead } }
@@ -361,12 +374,19 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // same pattern as orderPickup). (3) added STATE.mealVisualizers (one
 // generated-PDF link per track, shown once the 3 Recipe Picker tracks are
 // approved and an LLM session has pushed the link).
-var SCHEMA_VERSION = 8;
+// v9 (2026-12-04): added STATE.adIntake.sources — Chris's request to
+// actually upload the ad (PDF/photo) or paste a vendor link from the Ad
+// Intake phase, instead of only pasting already-curated JSON. A file goes
+// to Firebase Storage under ad-intake/ (see FB.uploadAdIntakeFile); a link
+// is stored as-is. Purely additive — old adIntake data with no `sources`
+// defaults to an empty array via normalizeAdIntake().
+var SCHEMA_VERSION = 9;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
 function uid(prefix){ return prefix + "-" + (++_counter) + "-" + Date.now(); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function fmtBytes(n){ if(!n) return '0 B'; if(n<1024) return n+' B'; if(n<1024*1024) return (n/1024).toFixed(0)+' KB'; return (n/1024/1024).toFixed(1)+' MB'; }
 
 // ============================================================================
 // WEEK IDENTITY — derives a stable, sortable id ("2026-W49") from a week's
@@ -452,7 +472,7 @@ function defaultState(){
     week: { label: "Week 49", dateRange: "Nov 30 – Dec 6, 2026", phaseIndex: 3 },
     pantry: { capturedAt: "", items: [], candidates: [] },
     wantList: { capturedAt: "", items: [] },
-    adIntake: { capturedAt: "", items: [] },
+    adIntake: { capturedAt: "", items: [], sources: [] },
     tracks: {
       dinner: {
         label: "Family Dinner", status: "proposed",
@@ -573,12 +593,32 @@ function normalizeWantList(w){
   };
 }
 
-// Same shape as the want-list fallback — items/category/notes — because
-// Ad Intake curates an ad into exactly that shape too. Kept as its own
+// `items` is the same shape as the want-list fallback (item/category/notes)
+// — Ad Intake curates an ad into exactly that shape too. Kept as its own
 // function/field (not just reusing wantList) since presence of one must
 // never imply presence of the other: a week can have neither yet (too far
 // ahead to have the ad), either one, or both.
-function normalizeAdIntake(a){ return normalizeWantList(a); }
+function normalizeAdIntakeSource(s){
+  s = s || {};
+  return {
+    id: String(s.id || uid("src")),
+    kind: s.kind === "link" ? "link" : "file",
+    url: String(s.url || ""),
+    storagePath: String(s.storagePath || ""),
+    originalName: String(s.originalName || ""),
+    size: (typeof s.size === "number" && s.size >= 0) ? s.size : 0,
+    note: String(s.note || ""),
+    addedAt: String(s.addedAt || "")
+  };
+}
+function normalizeAdIntake(a){
+  var base = normalizeWantList(a);
+  return {
+    capturedAt: base.capturedAt,
+    items: base.items,
+    sources: _fbArr((a || {}).sources).map(normalizeAdIntakeSource)
+  };
+}
 
 // Order & Pickup / Follow-Up checkpoint flags — a glance-able summary, not
 // the full per-ingredient ledger (that's Process.md's checkpoints and the
@@ -729,7 +769,7 @@ function blankFlatForWeek(weekMeta){
   STATE.week = weekMeta;
   STATE.pantry = { capturedAt: "", items: [], candidates: [] };
   STATE.wantList = { capturedAt: "", items: [] };
-  STATE.adIntake = { capturedAt: "", items: [] };
+  STATE.adIntake = { capturedAt: "", items: [], sources: [] };
   STATE.cartBuild = { listBuilt: false, cartPopulated: false, note: "" };
   STATE.mealVisualizers = { dinner: {generatedUrl:"", generatedAt:""}, lunch: {generatedUrl:"", generatedAt:""}, personal: {generatedUrl:"", generatedAt:""} };
   STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
@@ -767,7 +807,7 @@ function applyIncomingWeekIdentity(newWeekMeta){
 // phase-specific body for a week synthesized by goToWeek.
 function weekIsEmpty(){
   if(STATE.pantry.items.length || STATE.pantry.candidates.length) return false;
-  if(STATE.wantList.items.length || STATE.adIntake.items.length) return false;
+  if(STATE.wantList.items.length || STATE.adIntake.items.length || STATE.adIntake.sources.length) return false;
   var o = STATE.orderPickup;
   if(o.orderPlacedAt || o.pickupDate || o.pickupVerifiedAt || o.followUpNeeded || o.note) return false;
   return TRACK_IDS.every(function(id){ return STATE.tracks[id].rows.length === 0; });
@@ -817,7 +857,7 @@ function render(){
 function importHintForPhase(idx){
   if(idx === 0) return { text: "You're on Pantry Check — paste a pantry object (items/candidates).",
     placeholder: '{"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]}}' };
-  if(idx === 1) return { text: "You're on Ad Intake — paste adIntake once the ad's in, or wantList if skipping it this week.",
+  if(idx === 1) return { text: "You're on Ad Intake — upload the ad (PDF/photo) or paste a link above, or paste adIntake/wantList JSON here once it's curated.",
     placeholder: '{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}' };
   if(idx === 2) return { text: "Item Picker has no structured data here — paste {\"week\":{\"phaseIndex\":3}} to jump to Recipe Picker, or use the dot stepper above.",
     placeholder: '{"week":{"phaseIndex":3}}' };
@@ -843,11 +883,13 @@ function renderPhaseBody(){
   var idx = STATE.week.phaseIndex;
   if(idx === 0) return renderPantryCard(); // Pantry Check
   if(idx === 1){ // Ad Intake
-    if(STATE.adIntake.items.length) return renderAdIntakeCard();
-    if(STATE.wantList.items.length) return renderWantListCard();
+    var html = renderAdIntakeSourcesCard();
+    if(STATE.adIntake.items.length) html += renderAdIntakeCard();
+    else if(STATE.wantList.items.length) html += renderWantListCard();
+    else html += renderStatusCard('Ad Intake', "No ad captured yet for this week — add it in once it's out.");
     // Not having the ad yet is normal, not a problem, when planning weeks
     // ahead — Chris's call, 2026-12-03: calm wording, no red-flag framing.
-    return renderStatusCard('Ad Intake', "No ad captured yet for this week — add it in once it's out.");
+    return html;
   }
   if(idx === 2){ // Item Picker
     return renderStatusCard('Item Picker', "Printed and sent out — waiting on the family's marked-up sheet back.");
@@ -952,6 +994,7 @@ function computeReadiness(){
   }
   if(idx === 1){
     if(STATE.adIntake.items.length) return STATE.adIntake.items.length + ' ad item' + (STATE.adIntake.items.length===1?'':'s') + ' captured';
+    if(STATE.adIntake.sources.length) return STATE.adIntake.sources.length + ' source' + (STATE.adIntake.sources.length===1?'':'s') + ' uploaded, not yet transcribed';
     var n = STATE.wantList.items.length;
     return n ? (n + ' want-list item' + (n===1?'':'s') + ' logged') : 'No ad captured yet';
   }
@@ -1069,6 +1112,73 @@ function toggleWantListExpand(){ _wantListExpanded = !_wantListExpanded; render(
 var _adIntakeExpanded = false;
 function renderAdIntakeCard(){ return renderItemListCard('Ad Intake', STATE.adIntake, _adIntakeExpanded, 'toggleAdIntakeExpand()'); }
 function toggleAdIntakeExpand(){ _adIntakeExpanded = !_adIntakeExpanded; render(); }
+
+// Ad Intake source material (added 2026-12-04, Chris's request): the RAW
+// ad — an uploaded PDF/photo or a pasted vendor link — captured before
+// anyone has transcribed it into `adIntake.items`. Always shown on the Ad
+// Intake phase regardless of whether `items`/`wantList` have anything yet,
+// since this is how the ad gets IN in the first place. This card never
+// reads or transcribes the file itself (same "reviews, never writes" rule
+// as everywhere else) — a pull-down script and a chat session do that part.
+function renderAdIntakeSourcesCard(){
+  var sources = STATE.adIntake.sources;
+  var rowsHtml = sources.map(function(s){
+    var label = s.kind === 'link'
+      ? 'Link: <a href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.url)+'</a>'
+      : 'File: ' + (s.url ? '<a href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.originalName||'(file)')+'</a>' : esc(s.originalName||'(file)')) + (s.size ? ' <span class="pantry-item-notes">('+fmtBytes(s.size)+')</span>' : '');
+    return '<div class="pantry-item-row">' +
+      '<div class="pantry-item-name">'+label+(s.note ? ' <span class="pantry-item-notes">&mdash; '+esc(s.note)+'</span>' : '')+'</div>' +
+      '<button class="btn danger" onclick="removeAdIntakeSource(\''+s.id+'\')">Remove</button>' +
+    '</div>';
+  }).join('');
+  return '' +
+  '<div class="track-card pantry-card">' +
+    '<div class="track-head"><div class="track-label">Ad Intake &mdash; source material</div></div>' +
+    '<div class="pantry-empty">Upload the ad as a PDF or photo, or paste a link to it &mdash; a pipeline session reads this to fill in the curated items below.</div>' +
+    rowsHtml +
+    '<div style="margin-top:4px;"><input type="file" id="adSourceFilePicker" accept=".pdf,.jpg,.jpeg,.png,.heic" onchange="handleAdSourceFileChange(this)"></div>' +
+    '<div class="change-req-add" style="flex-direction:row; gap:6px;">' +
+      '<input type="text" class="note-area" style="min-height:auto; flex:1;" id="adSourceLinkInput" placeholder="https://... (vendor ad / sale link)">' +
+      '<button class="btn primary" onclick="addAdIntakeLink()">Add link</button>' +
+    '</div>' +
+    '<div id="adSourceUploadStatus" class="pantry-empty"></div>' +
+  '</div>';
+}
+function _nextAdIntakeSource(partial){
+  return Object.assign({ id: uid('src'), kind: 'file', url: '', storagePath: '', originalName: '', size: 0, note: '', addedAt: new Date().toISOString() }, partial);
+}
+function handleAdSourceFileChange(input){
+  var file = input.files && input.files[0];
+  if(!file) return;
+  input.value = '';
+  var statusEl = document.getElementById('adSourceUploadStatus');
+  if(statusEl) statusEl.textContent = 'Uploading ' + file.name + '…';
+  FB.uploadAdIntakeFile(file).then(function(meta){
+    STATE.adIntake.sources.push(_nextAdIntakeSource({ kind:'file', url: meta.url, storagePath: meta.storagePath, originalName: meta.originalName, size: meta.size }));
+    if(statusEl) statusEl.textContent = '';
+    persist();
+  }).catch(function(){
+    if(statusEl) statusEl.textContent = 'Upload failed — check your connection and try again.';
+  });
+}
+function addAdIntakeLink(){
+  var el = document.getElementById('adSourceLinkInput');
+  var url = ((el && el.value) || '').trim();
+  if(!url) return;
+  STATE.adIntake.sources.push(_nextAdIntakeSource({ kind:'link', url: url }));
+  if(el) el.value = '';
+  persist();
+}
+function removeAdIntakeSource(id){
+  var sources = STATE.adIntake.sources;
+  var idx = -1;
+  for(var i=0;i<sources.length;i++){ if(sources[i].id === id){ idx = i; break; } }
+  if(idx < 0) return;
+  var s = sources[idx];
+  if(s.kind === 'file' && s.storagePath) FB.deleteAdIntakeFile(s.storagePath);
+  sources.splice(idx, 1);
+  persist();
+}
 
 function renderTrackCard(id){
   var t = STATE.tracks[id];
@@ -1399,7 +1509,13 @@ function resetWeek(keepInputs){
   if(!keepInputs){
     STATE.pantry = { capturedAt: "", items: [], candidates: [] };
     STATE.wantList = { capturedAt: "", items: [] };
-    STATE.adIntake = { capturedAt: "", items: [] };
+    // Delete any uploaded Storage files before dropping the references to
+    // them, or they'd be orphaned in the bucket forever with nothing left
+    // pointing at them to clean up later.
+    STATE.adIntake.sources.forEach(function(s){
+      if(s.kind === "file" && s.storagePath) FB.deleteAdIntakeFile(s.storagePath);
+    });
+    STATE.adIntake = { capturedAt: "", items: [], sources: [] };
     STATE.cartBuild = { listBuilt: false, cartPopulated: false, note: "" };
     STATE.mealVisualizers = { dinner: {generatedUrl:"", generatedAt:""}, lunch: {generatedUrl:"", generatedAt:""}, personal: {generatedUrl:"", generatedAt:""} };
     STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
@@ -1460,12 +1576,33 @@ var FB = (function(){
     databaseURL:       "https://meal-plan-dashboard-app-default-rtdb.firebaseio.com"
   };
 
-  var _db=null, _ref=null, _writeTimer=null, _lastSavedAt=null, _initialized=false, _listenerOn=false;
+  var _db=null, _ref=null, _storage=null, _writeTimer=null, _lastSavedAt=null, _initialized=false, _listenerOn=false;
 
   function _setStatus(state,label){
     var b=document.getElementById('syncBadge'), l=document.getElementById('syncLabel');
     if(b) b.setAttribute('data-state', state);
     if(l) l.textContent = label || state;
+  }
+
+  // Ad Intake file uploads (added v9, 2026-12-04) — Storage path is flat
+  // under ad-intake/ (matches the scoped Storage rule), named with a
+  // timestamp prefix so two uploads of the same filename never collide.
+  // Uses getDownloadURL() (a tokened URL, works under open rules same as
+  // without a token) so the app itself can link straight to the file;
+  // export-ad-intake.ps1 downloads by storagePath via the public REST
+  // media endpoint instead, so it doesn't depend on that token surviving.
+  function _sanitizeFileName(name){ return String(name||'file').replace(/[^a-zA-Z0-9_.-]/g,'_'); }
+  function uploadAdIntakeFile(file){
+    if(!_storage) return Promise.reject(new Error('storage not ready'));
+    var path = 'ad-intake/' + Date.now() + '-' + _sanitizeFileName(file.name);
+    var ref = _storage.ref().child(path);
+    return ref.put(file).then(function(){ return ref.getDownloadURL(); }).then(function(url){
+      return { storagePath: path, url: url, originalName: file.name, size: file.size };
+    });
+  }
+  function deleteAdIntakeFile(storagePath){
+    if(!_storage || !storagePath) return Promise.resolve();
+    return _storage.ref().child(storagePath).delete().catch(function(){ /* already gone, or offline — not fatal */ });
   }
 
   function _buildPayload(){
@@ -1530,6 +1667,7 @@ var FB = (function(){
       var app = firebase.apps.length ? firebase.app() : firebase.initializeApp(_config);
       _db = firebase.database(app);
       _ref = _db.ref('sessions/meal-plan');
+      if(firebase.storage) _storage = firebase.storage(app);
       _initialized = true;
       _setStatus('syncing','loading...');
 
@@ -1574,7 +1712,7 @@ var FB = (function(){
     setTimeout(init, 100);
   }
 
-  return { scheduleWrite: scheduleWrite };
+  return { scheduleWrite: scheduleWrite, uploadAdIntakeFile: uploadAdIntakeFile, deleteAdIntakeFile: deleteAdIntakeFile };
 })();
 
 // ============================================================================
