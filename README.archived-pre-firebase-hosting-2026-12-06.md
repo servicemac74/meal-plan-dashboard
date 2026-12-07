@@ -1,0 +1,223 @@
+# meal-plan-dashboard
+
+A phone-friendly review dashboard for the McDonald family's Meal Plan Pipeline — Pantry Check → Ad Intake → Item Picker → Recipe Picker → Meal Visualizers → Cart Build + Prep Plan → Order & Pickup / Follow-Up. Live at **https://servicemac74.github.io/meal-plan-dashboard/**.
+
+**This app does not generate meal plans.** The pipeline itself is a prompt-driven process (Codex or Claude sessions with vault/pantry access) documented in the Obsidian vault at `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. This app is purely the review layer on top of that: it shows which phase a run is in, lets Chris approve or flag each of the three Recipe Picker tracks (Family Dinner, Kids' Lunch, Personal Plan), log change requests against a track and see whether they've been acted on, and set next-run scope (include / weeks ahead — see "Recipe Picker's include/weeksAhead controls" below) — all from a phone, instead of reading a long chat transcript.
+
+If you are an AI coding assistant picking this repo up with no memory of prior sessions, this file plus [`AGENTS.md`](AGENTS.md) are meant to be everything you need to edit the code safely. The vault spec above is where the actual pipeline rules/open questions live — read it before changing anything about what data this app expects, since the track/phase model here is meant to mirror that spec exactly.
+
+## Architecture
+
+- **One file, no build step.** `index.html` is the entire app: HTML + CSS + vanilla JS inline.
+- **State lives in one JS object, `STATE`** — see the `DATA MODEL` comment at the top of the `<script>` block in `index.html` for the authoritative shape. Seven parts: `week` (label, date range, which of the 6 phases it's in), `pantry` (Pantry Check's raw inventory + candidate recipes — read-only context, no approval gate, see "Pantry Check format" below), `wantList` (an alternative Ad Intake input for a week with no Kroger ad — also read-only context, see "Want list format" below), `adIntake` (the curated ad itself, once Ad Intake has actually run for that week — see "Ad Intake format" below), `tracks` (one entry each for `dinner`/`lunch`/`personal` — status, summary, detail, a day-by-day `rows` list, review note, include-next-run flag, weeks-ahead), `orderPickup` (Order & Pickup / Follow-Up checkpoint flags — see "Order & Pickup format" below), and `history` (a capped log of past weeks' review outcomes, not full meal detail — that stays in the vault's Weekly menu log and the OneDrive `Health Seeking/Meal Plan Pipeline/` folder, which remain the systems of record). **Added 2026-12-02:** `weeks` and `currentWeekId` — see "Multi-week navigation" below. The `week`/`pantry`/`wantList`/`adIntake`/`orderPickup`/`tracks` fields above always describe whichever week is currently on screen; they are not a second, separate thing from `weeks`.
+- **Persistence is two-layer:** `localStorage` (works offline) and **Firebase Realtime Database** — this app's own dedicated `meal-plan-dashboard-app` project, at path `sessions/meal-plan`, plus **Firebase Storage** under `ad-intake/` for uploaded ad PDFs/photos. Migrated 2026-12-03 off the shared `mcdonald-dashboard-01` hub project after a naming audit found that project also hosted two unrelated task trackers (`sessions/mcd`, `sessions/redhelm`) — see `index.html`'s FIREBASE SYNC MODULE comment for the full story. Database and Storage rules are scoped open (`read`/`write: true`) to just this app's paths, same open-rules convention as the rest of the family. Firebase is optional at the code level — the app still works from `localStorage` alone if the SDK fails to load or the network is down.
+- **Schema versioning guards against data loss**, same mechanism as the other apps on this pattern: every write tags the payload with `SCHEMA_VERSION`. A client that sees a saved version higher than it understands blocks all editing with a full-screen reload prompt instead of silently clobbering newer data.
+- **Hosting is GitHub Pages.** No `firebase.json`/`.firebaserc` in this repo — nothing here deploys Firebase config; it only talks to the already-configured dedicated project's Realtime Database and Storage over the client SDK.
+
+## Multi-week navigation (added 2026-12-02)
+
+Chris plans more than one week at a time and wants to page back and forth between them rather than seeing only "the current week." `‹ Week 49 ›` in the header does that — tap an arrow to step to the adjacent calendar week by date.
+
+The arrows never disable (added 2026-12-03, Chris's call: "move specifically into week 50, 51, 52, then roll over to 2027 week 1, 2"). Stepping past the last week that has real data walks the actual calendar — `computeAdjacentWeek()` adds/subtracts 7 days via native `Date` arithmetic, which handles month and ISO year-week rollover for free — and synthesizes a blank entry on arrival if that week has never been visited. A week with no pantry/want-list/track data shows one plain "Everything's empty — no pantry, Ad Intake, or recipe data for this week yet." card (`weekIsEmpty()`) instead of the normal phase-specific body, and the muted readiness line under the phase name is suppressed for the same reason.
+
+**How it works, without changing the external contract:** `week`/`pantry`/`wantList`/`tracks` at the top level of `STATE` (and of the Firebase `sessions/meal-plan` node) are unchanged — they're still exactly what Codex/scripts GET and PATCH, documented below. They now always mean "whichever week is on screen." `STATE.weeks` is a lookup table, `{ <weekId>: {week,pantry,wantList,tracks} }`, of every week this app has ever seen, including that same on-screen one. `STATE.currentWeekId` says which key of `weeks` the flat fields mirror.
+
+- **`weekId`** is computed from `week.dateRange` (`computeWeekId()` in `index.html`) — the first parseable date in the string, converted to its ISO year-week (`"2026-W49"`), so weeks sort chronologically regardless of entry order. A `dateRange` with no parseable date falls back to a slug of the label.
+- **Switching weeks** (`goToWeek()`) saves what's on screen into `weeks[currentWeekId]`, then loads the target week's data back into the flat fields. Every existing render/mutation function keeps reading/writing the flat fields exactly as before — this is the only new mechanism.
+- **A new week arrives exactly like today** — pasted JSON, or an external `PATCH` to `week`/`pantry`/`wantList`/`tracks`. If the incoming `week.label`/`dateRange` computes to a *different* `weekId` than what's currently active, the outgoing week is filed into `weeks` first (full fidelity — not just the `history` summary), then the new identity starts from a blank pantry/want-list/tracks slate before whatever data came with the push overwrites it. Pasting an update for the *same* week (e.g. just bumping `phaseIndex`) never blanks anything — identity only changes when `weekId` actually changes.
+- **`resetWeek(false)` ("Clear everything")** removes the current week from `weeks` (it's already been archived into `history` by that point) and starts a fresh placeholder slot. `resetWeek(true)` ("Clear tracks, keep inputs") does not remove the prior week from `weeks` — it's still browsable by paging back to it — but it also starts a fresh placeholder for "awaiting next run" so the kept pantry/want-list data isn't confused with the prior week's real identity.
+- **Firebase sync merges `weeks` tables across devices** rather than one device's write clobbering another's — see `_applyPayload()`'s comment in `index.html`.
+
+## Feeding a new week in
+
+Any of `week`, `pantry`, `wantList`, `adIntake`, `orderPickup`, and `tracks` can be sent on its own or together — each one present replaces what's on screen; anything left out keeps its current data. So a Pantry Check paste by itself (before Ad Intake/Recipe Picker have run) is normal, not a partial/broken import.
+
+**The import box is phase-aware (added 2026-12-03).** It's still one generic paste field — `importWeek()` accepts the same mix either way — but the line above it (`importHintForPhase()` in `index.html`) and its placeholder example change to match whichever phase you're currently viewing, so pasting on Recipe Picker shows a `tracks` example instead of assuming pantry-shaped JSON.
+
+**On your phone:** tap the gear icon (top right) → paste JSON into the textarea → "Load this week."
+
+**On a desktop with the vault open:** either paste the same JSON into the app in a browser tab, or save it as a file in the vault's output location and have an assistant session (one with both file access and internet access — Claude Code, this repo's own maintainer session, not Codex alone) read it and push it to Firebase for you (see the REST method below). **There's no automatic "the app watches the vault folder" mechanism** — GitHub Pages serves a static file with no backend, and a vault file living on your local disk has no network path to Firebase on its own. Something with both kinds of access has to carry the data across; pasting into the app yourself is the zero-assistant way to do that.
+
+Three ways to actually get data in, same shape of data in all three:
+
+1. **Paste JSON in the app.** Described above.
+2. **Copy-then-hand-edit.** "Copy current as JSON" in the same panel gives a starting shape to edit by hand or regenerate from a pipeline run's output.
+3. **Direct REST push from a session with internet access** (Claude Code, or any assistant that can make an HTTP call) — no browser, no app, no copy-paste. This is the path for "I talked it through with my LLM, it drafted the JSON, now get it into Firebase" — the app never has to be open for this to work; it just renders whatever is in `sessions/meal-plan` the next time someone looks at it. The Realtime Database's rules are open, so a plain HTTP `PATCH` works:
+
+   ```
+   PATCH https://meal-plan-dashboard-app-default-rtdb.firebaseio.com/sessions/meal-plan.json
+   Content-Type: application/json
+
+   {
+     "version": 9,
+     "savedAt": "2026-12-07T18:00:00.000Z",
+     "pantry": { "capturedAt": "2026-12-07", "items": [ {"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""} ], "candidates": ["Chicken and rice bowls — uses: rice, chicken"] },
+     "week": { "label": "Week 50", "dateRange": "Dec 7–13, 2026", "phaseIndex": 0 },
+     "tracks": {
+       "dinner": { "summary": "...", "detail": "...", "rows": [ {"heading":"Mon","text":"...","meta":"~500 cal"} ] }
+     }
+   }
+   ```
+
+   Use `PATCH`, not `PUT` — `PATCH` only touches the top-level keys you send, leaving `history`, `weeks`, and any field you don't mention untouched. Any of `week`/`pantry`/`wantList`/`adIntake`/`cartBuild`/`mealVisualizers`/`orderPickup`/`tracks` can go in the same push, same shapes documented above — this isn't limited to the fields in the example. `version` should match the real deployed `SCHEMA_VERSION` (check the top of `index.html`'s `<script>` block) — pushing a *higher* number than the deployed code understands triggers the stale-data block on every client; pushing a lower or matching one is always safe, since `normalizeState()` backfills anything missing. A raw REST push bypasses the in-app paste path's reset-on-import logic (`normalizeTrack()`'s status/changeRequests/include/weeksAhead reset only runs when JSON is pasted through the app's own Settings panel). So when pushing a fresh track run directly, set `"status": "proposed", "changeRequests": [], "include": true, "weeksAhead": 1` explicitly — otherwise a new run can silently inherit the previous week's "Approved" status (or its unresolved change requests). When instead responding to an existing change request (not starting a fresh run), see "Recipe Picker's `changeRequests`" above — set that entry's `resolved:true` in the same push rather than clearing the whole array. (Pantry has no such reset to worry about — it's pure display data, no status field.)
+
+   **Which assistant can actually do this:** needs internet access to make the HTTP call itself, not just file/vault access. Claude Code sessions (like the one maintaining this repo) can — they have a shell and can `curl`/`Invoke-RestMethod` directly. **Codex's verified capability is browser-tab-driving** (Process.md, confirmed 2026-12-01) — whether its `exec` sandbox can also make an arbitrary outbound HTTPS call hasn't been tested; don't assume it can until that's checked.
+
+   `savedAt` must be newer (ISO 8601, lexically greater) than whatever's already stored, or connected clients won't pick up the change until they reload.
+
+## Want list format (no Kroger ad this week)
+
+The gear-icon panel has a second, separate box just for this — not the structured JSON box above — because it's meant to be the fast path, especially on a phone. It accepts any of three formats, auto-detected:
+
+- **JSON**: `{"wantList":{"items":[{"item":"Milk","category":"","notes":""}]}}`, or a bare array of item name strings.
+- **CSV**: a header row containing an "item" column triggers CSV mode (`Item,Category,Notes` — `Category`/`Notes` optional). Quoted fields are supported, so `"Rice, white",Pantry,2 lb bag` parses as one item, not two.
+- **Free text**: no JSON brackets, no recognized CSV header → one item per line. This is the default for anything typed straight into a phone.
+
+`category`/`notes` are optional and often blank — Ad Intake (done in chat, not in this app) is what actually categorizes and curates the list, the same as it would with a real ad. The want-list card has no approval gate for the same reason the pantry card doesn't: it's raw input, not a reviewed result.
+
+To clear an existing want list, use the main "Load this week" JSON box with `{"wantList":{"items":[]}}` — the dedicated want-list box treats zero parsed items as a mistake (nothing pasted, or unparseable text), not a clear-it request.
+
+## Ad Intake format (added 2026-12-03; source uploads added 2026-12-04)
+
+Added at Chris's request to close a real gap: he may pre-seed weeks well ahead of their actual date, and "haven't gotten that week's ad yet" is normal in that case, not a problem — but he still needed a way to tell "no ad yet" apart from "no ad will be used, see want list instead," and to add the real ad in later once that week comes around. `adIntake.items` is the curated ad itself — same shape as `wantList` (`{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}`), pasted into the same main "Load this week" JSON box, for whichever week it belongs to (page `‹ ›` to that week first, or include a matching `week` block in the same paste).
+
+Precedence when the Ad Intake phase renders: `adIntake.items` (if it has items) → `wantList` (if it has items, same as before) → a plain "No ad captured yet for this week — add it in once it's out" message. That fallback message is intentionally calm/non-alarming — absent is the expected state for a week planned far in advance, not an error.
+
+### Ad Intake source material — upload a file or paste a link (v9, 2026-12-04)
+
+Before `items` exists, the Ad Intake phase now shows an always-visible "source material" card where Chris can actually get the raw ad into the system from his phone, instead of only pasting already-curated JSON:
+
+- **Upload a file** (PDF, photo) — goes straight to this app's dedicated Firebase Storage bucket, under `ad-intake/<timestamp>-<sanitized filename>`. The resulting record (`adIntake.sources`) carries `kind:"file"`, the Storage path, a download URL, the original filename, and size.
+- **Paste a link** — a vendor's sale page, an emailed ad URL, anything a browser-based session can read without a file. Stored as `kind:"link"` with just the `url`.
+
+Both kinds accept an optional note (shown next to the entry, e.g. "weekly ad" or "produce flyer"). Removing a source (the card's own "Remove" button) also deletes the file from Storage if it was a file — nothing is left orphaned in the bucket.
+
+**This is raw input, not the curated list** — same "read-only context, no approval gate" rule as `pantry`/`wantList` (AGENTS.md rule 9). The app never reads or transcribes the file itself; that's still a chat session's job (vault spec §4). The bridge: `MAC-APPS-LOCAL-OPS/meal-plan-dashboard-export/export-ad-intake.ps1` pulls any file sources down into the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/week XX - ad-intake/` folder (and writes any link sources to a small text file alongside them), so whichever assistant does the actual ad-reading finds it in the same place a manually-dropped ad PDF would have gone.
+
+`adIntake.sources` shape:
+```json
+{"adIntake":{"sources":[
+  {"id":"src-1-...","kind":"file","url":"https://firebasestorage.googleapis.com/...","storagePath":"ad-intake/1733...-weekly-ad.pdf","originalName":"weekly-ad.pdf","size":482913,"note":"","addedAt":"2026-12-04T13:00:00.000Z"},
+  {"id":"src-2-...","kind":"link","url":"https://www.kroger.com/weeklyad","storagePath":"","originalName":"","size":0,"note":"emailed link","addedAt":"2026-12-04T13:05:00.000Z"}
+]}}
+```
+A REST `PATCH` can add a `kind:"link"` source the same way the app's own UI does (no Storage upload needed for a link) — but adding a `kind:"file"` source this way only makes sense if the file already exists at that `storagePath` in Storage; pushing a `file` record with a URL that doesn't actually resolve just leaves a broken link in the card.
+
+## Order & Pickup format (added 2026-12-03)
+
+Item Picker, Cart Build + Prep Plan, and Order & Pickup / Follow-Up are mostly handled outside this app — by live Codex/Claude browser sessions driving Kroger and Samsung Food, and by markdown files in the vault and OneDrive (see the vault's `Meal plan pipeline spec and status.md` §3.4 and that same folder's `Process.md`'s "Alpha purchasing checkpoints" for the full per-ingredient ledger — that stays the real record, this app doesn't duplicate it). `orderPickup` is the one exception: a small, glance-able summary of the last phase's checkpoints, added so Order & Pickup / Follow-Up isn't just a static "tracked elsewhere" line.
+
+```json
+{"orderPickup":{"orderPlacedAt":"2026-12-07","pickupDate":"Dec 9, 4pm","pickupVerifiedAt":"","followUpNeeded":false,"note":""}}
+```
+
+- `orderPlacedAt` / `pickupVerifiedAt` — free-text dates, `""` = not yet (same present/absent convention as `capturedAt` elsewhere). Roughly map to Process.md's "Purchase and pickup scheduling" and "Pickup verification" checkpoints.
+- `pickupDate` — free text (scheduled or actual pickup time), not strictly a date.
+- `followUpNeeded` / `note` — maps to Process.md's "Further logistics" checkpoint (a refund, reorder, or fulfillment issue).
+
+**Is there a Samsung Food weekly-collection phase?** Yes — Process.md's "Build a weekly collection" section (gap identified and filled 2026-12-01). It's a Cart Build sub-step, not a separate dashboard phase: when a week's dinners have no source URL (composed from pantry, exactly like a Pantry-Check-driven Recipe Picker run), create a `Week NN` Samsung Food collection, save each sourceless dinner into it as a household recipe, add any real-URL recipes via `Add to → Collection`, and verify all nights are present before moving to `Build a cart from a menu`. This app doesn't track the Samsung Food collection step itself structurally — it's a live, interactive browser task, not a durable fact — but the Kroger list/cart that comes out of Cart Build does get a glance-able checkpoint now; see below.
+
+## Cart Build format (added 2026-12-03)
+
+A small checkpoint card for Cart Build + Prep Plan, same reasoning as `orderPickup` — Chris's call, after using the app live: there was nothing structured here at all, just a static message. Kroger's own "list" feature (build a list, push it into the cart or save it for later — something this family expects to use more heavily going forward, possibly across other stores too) is the real mechanism; this just tracks whether it happened for the week.
+
+```json
+{"cartBuild":{"listBuilt":true,"cartPopulated":false,"note":""}}
+```
+
+- `listBuilt` — a Kroger list exists for this week (built from the approved recipes' ingredients, per Process.md's Cart Build steps).
+- `cartPopulated` — that list (or the ingredients it names) is actually in the Kroger cart, ready for checkout.
+- `note` — free text, shown under the checkpoints when non-empty.
+
+Still just a summary — the cart's actual line items stay in the OneDrive weekly folder / Process.md's "Alpha purchasing checkpoints" ledger, not duplicated here.
+
+## Meal Visualizers format (added 2026-12-03)
+
+Meal Visualizers (phase index 4) builds printed weekly organizers once the 3 Recipe Picker tracks are approved (vault spec §3.x) — this app never generates them, it only shows a link once an LLM session that built one pushes it. `renderMealVisualizersCard()` checks `STATE.tracks.*.status` itself; while any track isn't `"approved"` yet, the card just lists which ones are still waiting instead of showing the (necessarily empty) PDF links.
+
+```json
+{"mealVisualizers":{"dinner":{"generatedUrl":"https://1drv.ms/...","generatedAt":"2026-12-07"}}}
+```
+
+Each of `dinner`/`lunch`/`personal` is independent — push just the one track whose PDF you just built; the other two keep whatever they already had. `generatedUrl` should be something Chris can actually open on his phone (a OneDrive/vault share link, not a local file path) so he can tap straight through to print it.
+
+## Pantry Check format for Codex
+
+Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped like the `pantry` object above:
+
+```json
+{
+  "pantry": {
+    "capturedAt": "2026-12-07",
+    "items": [
+      {"location": "Pantry", "item": "Rice, white", "amount": "2 lb bag, ~3/4 full", "notes": ""},
+      {"location": "Fridge", "item": "Chicken thighs", "amount": "1.5 lb", "notes": "use by Dec 3"},
+      {"location": "Freezer", "item": "Ground turkey", "amount": "2 lb", "notes": ""}
+    ],
+    "candidates": [
+      "Chicken and rice bowls — uses: rice, chicken thighs",
+      "Turkey chili — uses: ground turkey"
+    ]
+  }
+}
+```
+
+- `location` is one of `Pantry` / `Fridge` / `Freezer` (the app groups the display by whatever string you use — extra locations work, they just get their own group).
+- `amount` is free text, not a strict number — don't force fake precision on an eyeballed kitchen count.
+- `notes` and `candidates` can be empty arrays/strings; nothing here is required beyond `items` and/or `candidates` having something in them (an all-empty `pantry` object is treated as "no data yet" and shows the empty-state message instead of a blank card).
+- This exact JSON — the whole `{"pantry": {...}}` object — is what pastes directly into the app's "Load this week" box. If you'd rather keep a copy in the vault too, save it as `week XX - pantry-check.json` in the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/` folder (same naming convention as every other weekly file there) — see "Where things live" below for how that file actually reaches the app.
+
+## Data model reference
+
+```
+STATE = {
+  week:     { label, dateRange, phaseIndex },   // phaseIndex 0-6, see PHASE_NAMES in index.html
+  pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
+  wantList: { capturedAt, items:[{item,category,notes}] },
+  adIntake: { capturedAt, items:[{item,category,notes}],
+              sources:[{id,kind,url,storagePath,originalName,size,note,addedAt}] },   // items = curated ad; sources = raw upload/link — see "Ad Intake format"
+  tracks:   {
+    dinner:   { label, status, summary, detail, rows:[{heading,text,meta}],
+                changeRequests:[{text,requestedAt,resolved,resolvedAt}], include, weeksAhead },
+    lunch:    { ...same shape... },
+    personal: { ...same shape... }
+  },
+  cartBuild: { listBuilt, cartPopulated, note },   // see "Cart Build format"
+  mealVisualizers: { dinner:{generatedUrl,generatedAt}, lunch:{...}, personal:{...} },   // see "Meal Visualizers format"
+  orderPickup: { orderPlacedAt, pickupDate, pickupVerifiedAt, followUpNeeded, note },   // see "Order & Pickup format"
+  history: [ { weekLabel, dateRange, archivedAt, tracks: { dinner:{status,weeksAhead}, lunch:{...}, personal:{...} } } ],
+  weeks:    { "<weekId>": { week, pantry, wantList, adIntake, tracks, cartBuild, mealVisualizers, orderPickup } },   // every week ever filed — see "Multi-week navigation"
+  currentWeekId: "<weekId>"                                       // which one the fields above mirror
+}
+```
+
+`phaseIndex` maps to `PHASE_NAMES` in `index.html`: `0` Pantry Check, `1` Ad Intake, `2` Item Picker, `3` Recipe Picker, `4` Meal Visualizers, `5` Cart Build + Prep Plan, `6` Order & Pickup / Follow-Up — same phase names the vault spec uses as of its 2026-11-30 terminology cleanup (see that doc's §0). Meal Visualizers was inserted at index 4 on 2026-12-03, which renumbered what used to be `4`/`5` to `5`/`6` — see SCHEMA_VERSION v7's comment in `index.html` if you're holding onto an old `phaseIndex` value from before that date.
+
+**Recipe Picker's include/weeksAhead controls** set scope for the *next* pipeline run, not this week — they don't do anything live in the app itself. "Include next run" says whether this track should get a fresh plan at all next time (uncheck it to just carry the current plan forward). "Weeks ahead" says how many weeks that track's next plan should cover in one go (e.g. set Personal Plan to 2 to batch-plan two weeks at once). Both get archived into `history` per track and are meant to be read by whoever starts the next run.
+
+**Recipe Picker's `changeRequests` is append-only, not a single overwritable note** (changed 2026-12-03, Chris's call: a note field kept getting silently clobbered by the next paste before he could tell if an LLM session had actually acted on it). Tapping "Needs changes" shows a small textarea + "Add change request" button — each submission unshifts a new `{text, requestedAt, resolved:false, resolvedAt:""}` entry rather than overwriting anything. The list stays visible (even after the track is re-approved) with each entry's resolved state togglable by tapping the row. **The protocol for an LLM session:** when you edit a track's `summary`/`detail`/`rows` to address a specific change request, set that same entry's `resolved:true` and `resolvedAt` (today's date) in the same `PATCH` — don't leave Chris to guess whether you saw it.
+
+**The main page's body is phase-specific (added 2026-12-02), not a fixed list of cards:** `renderPhaseBody()` shows the pantry card for Pantry Check, the want-list card (or a one-line status if there's no want list) for Ad Intake, a one-line status card for Item Picker, the three track cards for Recipe Picker, a generated-PDF-link card for Meal Visualizers (blocked with a plain list of which tracks still need approving, if any don't), a checkpoint card for Cart Build + Prep Plan, and a checkpoint card for Order & Pickup / Follow-Up. A small muted line under the phase name (`computeReadiness()`) says what isn't ready yet (e.g. "2 of 3 tracks approved") without ever disabling anything. An `Advance → <next phase>` button is always clickable — advancing is never gated on approval state, per Chris's call (2026-12-02): plan ahead, don't force a sequence.
+
+The gear-icon panel has two reset buttons, both of which snapshot each track's `status`/`weeksAhead` into `history` (not the day-by-day `rows` — those live permanently in the vault's Weekly menu log and the OneDrive folder, which this app treats as the real archive) and clear the three track cards back to empty:
+
+- **"Clear tracks, keep inputs"** — resets `week`/`tracks` but leaves `STATE.pantry`, `STATE.wantList`, and `week.phaseIndex` untouched. For iterating on Ad Intake/Recipe Picker attempts against the same pantry/want-list inputs without re-pasting them each time.
+- **"Clear everything"** — also wipes `pantry` and `wantList`, and resets `phaseIndex` to `0` (Pantry Check). For an actual new week.
+
+## Running and validating locally
+
+No build step — open `index.html` directly in a browser, or serve the folder with any static file server. To check a change didn't break anything: load the page, confirm the sync badge reaches "synced" (or "offline" with no console errors if there's no network), expand/collapse a track, approve/flag a track, paste a small test JSON into the import panel, test all three want-list formats (JSON/CSV/free text — especially an item name containing a comma, to confirm CSV mode doesn't mis-split it), confirm "Clear tracks, keep inputs" moves the current week into "Past weeks" while leaving the Pantry Check and Want List cards alone, and confirm "Clear everything" also clears those.
+
+**Testing a change to the multi-week table:** do this against a *disconnected* copy first (comment out the two Firebase `<script>` tags in a scratch copy, so nothing can write to the live shared project while you're poking at it), not the real file against live data. Paste a second week's JSON with a different `dateRange`, confirm the arrows enable, confirm the *original* week's full track data (not just its `history` summary) is still intact after paging back to it — `STATE.weeks['<id>'].tracks.dinner.rows.length` in the console is the fastest check — then confirm pasting an update for the *same* week (same `dateRange`) does not blank its tracks. Only once that's all verified should the real `index.html` (already carrying the change) be reloaded against live Firebase, read-only (don't click anything that mutates) as a final sanity check before pushing.
+
+## Deployment
+
+`git push origin master` — GitHub Pages redeploys automatically within about a minute (Settings → Pages → Deploy from branch → `master` / root).
+
+## Where things live
+
+- **This repo** — the dashboard's own code. Nothing else belongs here.
+- **The pipeline's actual rules, open questions, and phase/track definitions** — the vault, `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. If this app's phase names or track set ever needs to change, that doc changes first; this app follows it, not the other way around.
+- **Weekly run detail (full meal lists, grocery lists, prep plans, and now Pantry Check's raw inventory)** — OneDrive, `Health Seeking/Meal Plan Pipeline/<year>/week XX - *`. This app's `history` only remembers review *outcomes* (approved/needs-changes, weeks-ahead), not the meals or pantry detail themselves. A `week XX - pantry-check.json` saved there doesn't reach this app by itself — paste its contents into the app directly, or have a session with internet access `PATCH` it in (see "Feeding a new week in").
+- **The cross-app location convention** (why this repo lives under `Documents\GitHub\`, how it relates to the other family apps) — the vault's `APP TEMPLATES - index.md`, "Where app code and outputs live."
+- **The reusable build pattern this app is built on** — the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md`. Don't copy that file into this repo (see its own §A.5) — read it in place.
