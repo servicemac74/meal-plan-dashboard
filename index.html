@@ -879,9 +879,13 @@ function importHintForPhase(idx){
 // than nothing, per Chris's call. (Index 4 is now Meal Visualizers, added
 // 2026-12-03 — old indices 4/5 shifted to 5/6; see SCHEMA_VERSION v7.)
 function renderPhaseBody(){
-  if(weekIsEmpty()) return renderStatusCard(STATE.week.label, "Everything's empty — no pantry, Ad Intake, or recipe data for this week yet.");
   var idx = STATE.week.phaseIndex;
-  if(idx === 0) return renderPantryCard(); // Pantry Check
+  // Ad Intake's source-material card (upload/link) is checked before the
+  // weekIsEmpty() short-circuit below, on purpose (fixed 2026-12-13): it's
+  // the control that gets a brand-new, otherwise-empty week out of "empty"
+  // in the first place, so it must still render when nothing else has been
+  // entered yet for this week — that was the exact case the old ordering
+  // hid it in.
   if(idx === 1){ // Ad Intake
     var html = renderAdIntakeSourcesCard();
     if(STATE.adIntake.items.length) html += renderAdIntakeCard();
@@ -891,6 +895,8 @@ function renderPhaseBody(){
     // ahead — Chris's call, 2026-12-03: calm wording, no red-flag framing.
     return html;
   }
+  if(weekIsEmpty()) return renderStatusCard(STATE.week.label, "Everything's empty — no pantry, Ad Intake, or recipe data for this week yet.");
+  if(idx === 0) return renderPantryCard(); // Pantry Check
   if(idx === 2){ // Item Picker
     return renderStatusCard('Item Picker', "Printed and sent out — waiting on the family's marked-up sheet back.");
   }
