@@ -92,7 +92,7 @@ Before `items` exists, the Ad Intake phase now shows an always-visible "source m
 
 Both kinds accept an optional note (shown next to the entry, e.g. "weekly ad" or "produce flyer"). Removing a source (the card's own "Remove" button) also deletes the file from Storage if it was a file — nothing is left orphaned in the bucket.
 
-**This is raw input, not the curated list** — same "read-only context, no approval gate" rule as `pantry`/`wantList` (AGENTS.md rule 9). The app never reads or transcribes the file itself; that's still a chat session's job (vault spec §4). The bridge: `MAC-APPS-LOCAL-OPS/meal-plan-dashboard-export/export-ad-intake.ps1` pulls any file sources down into the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/week XX - ad-intake/` folder (and writes any link sources to a small text file alongside them), so whichever assistant does the actual ad-reading finds it in the same place a manually-dropped ad PDF would have gone.
+**This is raw input, not the curated list** — same "read-only context, no approval gate" rule as `pantry`/`wantList` (AGENTS.md rule 9). The app never reads or transcribes the file itself; that's still a chat session's job (vault spec §4). The bridge: `MAC-APPS-LOCAL-OPS/meal-plan-dashboard-export/export-ad-intake.ps1` pulls any file sources down into the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/Week XX/` folder — the same folder every other weekly file for that week lands in, not a separate `ad-intake` folder (and writes any link sources to a small text file alongside them), so whichever assistant does the actual ad-reading finds it in the same place a manually-dropped ad PDF would have gone.
 
 `adIntake.sources` shape:
 ```json
@@ -150,9 +150,9 @@ Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped 
   "pantry": {
     "capturedAt": "2026-12-07",
     "items": [
-      {"location": "Pantry", "item": "Rice, white", "amount": "2 lb bag, ~3/4 full", "notes": ""},
-      {"location": "Fridge", "item": "Chicken thighs", "amount": "1.5 lb", "notes": "use by Dec 3"},
-      {"location": "Freezer", "item": "Ground turkey", "amount": "2 lb", "notes": ""}
+      {"category": "Grains, Pasta & Rice", "location": "Pantry", "item": "Rice, white", "amount": "2 lb bag, ~3/4 full", "notes": ""},
+      {"category": "Meat & Poultry", "location": "Fridge", "item": "Chicken thighs", "amount": "1.5 lb", "notes": "use by Dec 3"},
+      {"category": "Meat & Poultry", "location": "Freezer", "item": "Ground turkey", "amount": "2 lb", "notes": ""}
     ],
     "candidates": [
       "Chicken and rice bowls — uses: rice, chicken thighs",
@@ -162,17 +162,19 @@ Ask Codex to produce (or produce yourself from what Codex told you) JSON shaped 
 }
 ```
 
-- `location` is one of `Pantry` / `Fridge` / `Freezer` (the app groups the display by whatever string you use — extra locations work, they just get their own group).
+- `category` is the app's display grouping (added 2026-12-13, since 90+ items in one `location` bucket was unreadable) — pick exactly one of the following for every item, don't invent new ones:
+  `Produce` / `Meat & Poultry` / `Seafood` / `Dairy & Eggs` / `Bread` / `Bakery / Baked Goods` / `Spices & Seasonings` / `Condiments & Sauces` / `Canned & Jarred Goods` / `Grains, Pasta & Rice` / `Snacks` / `Beverages` / `Baking & Cooking Staples` / `Frozen` / `Leftovers / Prepared Food` / `Other`.
+- `location` is one of `Pantry` / `Fridge` / `Freezer` — still captured, but shown as a per-item detail now, not a group header (the app groups by `category` instead).
 - `amount` is free text, not a strict number — don't force fake precision on an eyeballed kitchen count.
 - `notes` and `candidates` can be empty arrays/strings; nothing here is required beyond `items` and/or `candidates` having something in them (an all-empty `pantry` object is treated as "no data yet" and shows the empty-state message instead of a blank card).
-- This exact JSON — the whole `{"pantry": {...}}` object — is what pastes directly into the app's "Load this week" box. If you'd rather keep a copy in the vault too, save it as `week XX - pantry-check.json` in the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/` folder (same naming convention as every other weekly file there) — see "Where things live" below for how that file actually reaches the app.
+- This exact JSON — the whole `{"pantry": {...}}` object — is what pastes directly into the app's "Load this week" box. **Field names are exactly `category`/`location`/`item`/`amount`/`notes` — not `name`, not `status`, no extra top-level keys.** If you'd rather keep a copy in the vault too, save it as `week XX - pantry-check.json` in the OneDrive `Health Seeking/Meal Plan Pipeline/<year>/Week XX/` folder (the same folder every other weekly file for that week lives in — never a vault folder, and never flat under `<year>/`) — see "Where things live" below for how that file actually reaches the app.
 
 ## Data model reference
 
 ```
 STATE = {
   week:     { label, dateRange, phaseIndex },   // phaseIndex 0-6, see PHASE_NAMES in index.html
-  pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
+  pantry:   { capturedAt, items:[{category,location,item,amount,notes}], candidates:[string] },   // category groups the display; see "Pantry Check format for Codex"
   wantList: { capturedAt, items:[{item,category,notes}] },
   adIntake: { capturedAt, items:[{item,category,notes}],
               sources:[{id,kind,url,storagePath,originalName,size,note,addedAt}] },   // items = curated ad; sources = raw upload/link — see "Ad Intake format"
@@ -225,6 +227,6 @@ The README/AGENTS.md pair that documented the GitHub-Pages-only era is preserved
 
 - **This repo** — the dashboard's own code. Nothing else belongs here.
 - **The pipeline's actual rules, open questions, and phase/track definitions** — the vault, `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. If this app's phase names or track set ever needs to change, that doc changes first; this app follows it, not the other way around.
-- **Weekly run detail (full meal lists, grocery lists, prep plans, and now Pantry Check's raw inventory)** — OneDrive, `Health Seeking/Meal Plan Pipeline/<year>/week XX - *`. This app's `history` only remembers review *outcomes* (approved/needs-changes, weeks-ahead), not the meals or pantry detail themselves. A `week XX - pantry-check.json` saved there doesn't reach this app by itself — paste its contents into the app directly, or have a session with internet access `PATCH` it in (see "Feeding a new week in").
+- **Weekly run detail (full meal lists, grocery lists, prep plans, and now Pantry Check's raw inventory)** — OneDrive, `Health Seeking/Meal Plan Pipeline/<year>/Week XX/week XX - *`. This app's `history` only remembers review *outcomes* (approved/needs-changes, weeks-ahead), not the meals or pantry detail themselves. A `week XX - pantry-check.json` saved there doesn't reach this app by itself — paste its contents into the app directly, or have a session with internet access `PATCH` it in (see "Feeding a new week in").
 - **The cross-app location convention** (why this repo lives under `Documents\GitHub\`, how it relates to the other family apps) — the vault's `APP TEMPLATES - index.md`, "Where app code and outputs live."
 - **The reusable build pattern this app is built on** — the vault's `APP TEMPLATES/family-web-app/TEMPLATE_PROCESS.md`. Don't copy that file into this repo (see its own §A.5) — read it in place.

@@ -221,7 +221,7 @@
     <h3>Load this week's run</h3>
     <p>Paste the JSON a pipeline run (Codex, Claude Code, or this app's own "Copy current as JSON") produces for <code>week</code>, <code>pantry</code>, <code>wantList</code>, <code>adIntake</code>, <code>cartBuild</code>, <code>mealVisualizers</code>, <code>orderPickup</code>, and/or <code>tracks</code>. Each one you include replaces what's on screen; anything left out keeps its current data — so a Pantry Check paste on its own is fine.</p>
     <div class="import-hint" id="importHint"></div>
-    <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":0},"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
+    <textarea id="importBox" placeholder='{"week":{"label":"Week 50","dateRange":"Dec 7–13","phaseIndex":0},"pantry":{"capturedAt":"2026-12-07","items":[{"category":"Grains, Pasta & Rice","location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]},"tracks":{"dinner":{"summary":"...","detail":"...","rows":[{"heading":"Mon","text":"...","meta":"~500 cal"}]}}}'></textarea>
     <div class="settings-row">
       <button class="btn primary" onclick="importWeek()">Load this week</button>
       <button class="btn" onclick="copyStateJson()">Copy current as JSON</button>
@@ -267,7 +267,9 @@
 // DATA MODEL
 // STATE = {
 //   week:     { label, dateRange, phaseIndex (0-6, see PHASE_NAMES) },
-//   pantry:   { capturedAt, items:[{location,item,amount,notes}], candidates:[string] },
+//   pantry:   { capturedAt, items:[{category,location,item,amount,notes}], candidates:[string] } —
+//             category is the display grouping (food type, e.g. "Dairy & Eggs");
+//             location (Pantry/Fridge/Freezer) is shown per item, not as a group.
 //   wantList: { capturedAt, items:[{item,category,notes}] } — an alternative
 //             Ad Intake input for a week with no Kroger ad; raw, uncategorized
 //             by default (categorizing is Ad Intake's job, same as with an ad).
@@ -576,7 +578,7 @@ function normalizePantry(p){
   return {
     capturedAt: String(p.capturedAt || ""),
     items: _fbArr(p.items).map(function(i){
-      return { location: String(i.location || ""), item: String(i.item || ""), amount: String(i.amount || ""), notes: String(i.notes || "") };
+      return { location: String(i.location || ""), category: String(i.category || ""), item: String(i.item || ""), amount: String(i.amount || ""), notes: String(i.notes || "") };
     }),
     candidates: _fbArr(p.candidates).map(function(c){ return String(c || ""); })
   };
@@ -856,7 +858,7 @@ function render(){
 // cartBuild/mealVisualizers/orderPickup/tracks in one paste).
 function importHintForPhase(idx){
   if(idx === 0) return { text: "You're on Pantry Check — paste a pantry object (items/candidates).",
-    placeholder: '{"pantry":{"capturedAt":"2026-12-07","items":[{"location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]}}' };
+    placeholder: '{"pantry":{"capturedAt":"2026-12-07","items":[{"category":"Grains, Pasta & Rice","location":"Pantry","item":"Rice, white","amount":"2 lb bag","notes":""}],"candidates":["Chicken and rice bowls — uses: rice, chicken"]}}' };
   if(idx === 1) return { text: "You're on Ad Intake — upload the ad (PDF/photo) or paste a link above, or paste adIntake/wantList JSON here once it's curated.",
     placeholder: '{"adIntake":{"capturedAt":"2026-12-07","items":[{"item":"Chicken thighs","category":"meat","notes":"BOGO"}]}}' };
   if(idx === 2) return { text: "Item Picker has no structured data here — paste {\"week\":{\"phaseIndex\":3}} to jump to Recipe Picker, or use the dot stepper above.",
@@ -1045,19 +1047,23 @@ function renderPantryCard(){
       '<div class="pantry-empty">No pantry data loaded yet for this week — paste Codex\'s export in the gear-icon panel above.</div>' +
     '</div>';
   }
+  // Grouped by category (food type), not location, since location alone
+  // (Pantry/Fridge/Freezer) left 90+ items in one unreadable bucket — see
+  // the vault spec §3.2, 2026-12-13. Location still shown per item.
   var groups = {};
   var order = [];
   p.items.forEach(function(i){
-    var loc = i.location || "Other";
-    if(!groups[loc]){ groups[loc] = []; order.push(loc); }
-    groups[loc].push(i);
+    var cat = i.category || "Other";
+    if(!groups[cat]){ groups[cat] = []; order.push(cat); }
+    groups[cat].push(i);
   });
-  var groupsHtml = order.map(function(loc){
+  var groupsHtml = order.map(function(cat){
     return '<div class="pantry-group">' +
-      '<div class="pantry-group-label">'+esc(loc)+'</div>' +
-      groups[loc].map(function(i){
+      '<div class="pantry-group-label">'+esc(cat)+'</div>' +
+      groups[cat].map(function(i){
+        var meta = [i.location, i.notes].filter(Boolean).join(' — ');
         return '<div class="pantry-item-row">' +
-          '<div class="pantry-item-name">'+esc(i.item)+(i.notes ? ' <span class="pantry-item-notes">— '+esc(i.notes)+'</span>' : '')+'</div>' +
+          '<div class="pantry-item-name">'+esc(i.item)+(meta ? ' <span class="pantry-item-notes">— '+esc(meta)+'</span>' : '')+'</div>' +
           '<div class="pantry-item-amt">'+esc(i.amount)+'</div>' +
         '</div>';
       }).join('') +
