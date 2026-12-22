@@ -2,7 +2,7 @@
 
 A phone-friendly review dashboard for the McDonald family's Meal Plan Pipeline — Pantry Check → Ad Intake → Item Picker → Recipe Picker → Meal Visualizers → Cart Build + Prep Plan → Order & Pickup / Follow-Up. Live (dual-hosted as of 2026-12-06, see **Hosting** below) at **https://meal-plan-dashboard-app.web.app** (official) and **https://servicemac74.github.io/meal-plan-dashboard/** (kept live during the migration).
 
-**This app does not generate meal plans.** The pipeline itself is a prompt-driven process (Codex or Claude sessions with vault/pantry access) documented in the Obsidian vault at `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. This app is purely the review layer on top of that: it shows which phase a run is in, lets Chris approve or flag each of the three Recipe Picker tracks (Family Dinner, Kids' Lunch, Personal Plan), log change requests against a track and see whether they've been acted on, and set next-run scope (include / weeks ahead — see "Recipe Picker's include/weeksAhead controls" below) — all from a phone, instead of reading a long chat transcript.
+**This app does not generate meal plans.** The pipeline itself is a prompt-driven process (Codex or Claude sessions with vault/pantry access) documented in the Obsidian vault at `APP TEMPLATES/Samsung and Kroger purchasing process/meal-plan-pipeline/Meal plan pipeline spec and status.md`. This app is purely the review layer on top of that: it shows which phase a run is in, lets Chris approve or flag each of the three Recipe Picker tracks (Family Meals, Kids' Lunch, Personal Plan), log change requests against a track and see whether they've been acted on, and set next-run scope (include / weeks ahead — see "Recipe Picker's include/weeksAhead controls" below) — all from a phone, instead of reading a long chat transcript.
 
 If you are an AI coding assistant picking this repo up with no memory of prior sessions, this file plus [`AGENTS.md`](AGENTS.md) are meant to be everything you need to edit the code safely. The vault spec above is where the actual pipeline rules/open questions live — read it before changing anything about what data this app expects, since the track/phase model here is meant to mirror that spec exactly.
 
@@ -145,27 +145,36 @@ Each of `dinner`/`lunch`/`personal` is independent — push just the one track w
 
 ## Day Planner & ingredient status (added 2026-12-22)
 
-A second view, toggled by the "Day Planner" button top-right (independent of the phase stepper — reachable at any `phaseIndex`, with the week switcher `‹ Week 49 ›` still active so Chris can plan a different week without leaving the view). Shows Family Dinner, Kids' Lunch, and Personal Plan as a 3-column, 7-day grid (Personal's column is split into two stacked sub-slots, breakfast and lunch, since Chris plans those independently) with a segmented control to drill into just one track for more room. Each track's **pool** — researched candidates not yet placed on a day — lives in a `.pool-drawer` that's `position:fixed` to the bottom of the viewport (changed 2026-12-22, Chris's feedback: a pool in normal flow below all 7 day rows meant scrolling the whole calendar's height to reach a card, then back up to its target day). The drawer is collapsible via its header and stays on screen regardless of where the day grid is scrolled to, so placing a card never needs more than one tap on the pool and one tap on a day.
+A second view, toggled by the "Day Planner" button top-right (independent of the phase stepper — reachable at any `phaseIndex`, with the week switcher `‹ Week 49 ›` still active so Chris can plan a different week without leaving the view). Shows Family Meals, Kids' Lunch, and Personal Plan as a 3-column, 7-day grid (Family Meals and Personal each split into stacked sub-slots — breakfast/lunch/dinner and breakfast/lunch respectively — planned independently) with a segmented control to drill into just one track for more room. Each day-slot cell can hold more than one card (v11, 2026-12-22 — see below). Each track's **pool** — researched candidates not yet placed on a day — lives in a `.pool-drawer` that's `position:fixed` to the bottom of the viewport (changed 2026-12-22, Chris's feedback: a pool in normal flow below all 7 day rows meant scrolling the whole calendar's height to reach a card, then back up to its target day). The drawer is collapsible via its header and stays on screen regardless of where the day grid is scrolled to, so placing a card never needs more than one tap on the pool and one tap on a day.
 
 **This is a review/organize action, not content generation** (same rule as everywhere else in this app — AGENTS.md invariant 1): it only moves already-researched dishes around a calendar, it never invents one.
 
-- **Data shape**: each track gets `candidates` and `assignments`, both keyed by that track's slots (`SLOT_KEYS` in `index.html`: `{main}` for dinner/lunch, `{breakfast,lunch}` for personal).
+- **Data shape**: each track gets `candidates` and `assignments`, both keyed by that track's slots (`SLOT_KEYS` in `index.html`: `{main}` for Kids' Lunch, `{breakfast,lunch,dinner}` for Family Meals, `{breakfast,lunch}` for Personal — Family Meals' slots changed from a single `{main}` in v10 to these three in v11, see the v11 note below).
   ```json
   "tracks": { "dinner": {
-    "candidates": { "main": [
+    "candidates": { "dinner": [
       {"id":"cand-1","text":"Taco night","meta":"~500 cal","ingredients":[
         {"name":"ground beef","status":"on_hand"},
         {"name":"taco shells","status":"need_to_buy"},
         {"name":"lettuce","status":"on_list"}
       ]}
     ]},
-    "assignments": { "main": {"Mon":"","Tue":"cand-1","Wed":"","Thu":"","Fri":"","Sat":"","Sun":""} }
+    "assignments": { "dinner": {"Mon":[],"Tue":["cand-1"],"Wed":[],"Thu":[],"Fri":[],"Sat":[],"Sun":[]} }
   }}
   ```
   A candidate id not referenced anywhere in `assignments` is "in the pool" (unplaced) — that's the only rule, there's no separate flag. `id` can be anything stable; the app assigns one via `uid()` if a push omits it, but a pipeline session that might re-push the same candidate (e.g. resolving a change request) should set its own stable id so the edit lands on the same card instead of creating a duplicate.
 - **This supersedes `rows` as the thing to push going forward** — `rows` (the old flat `{heading,text,meta}` list) still renders exactly as before for any track with no `candidates`, so nothing already pushed breaks, but a *new* Recipe Picker run should push `candidates` (all unplaced — leave `assignments` empty) and let Chris do the day-placement himself in the app, rather than the pipeline guessing a Mon–Sun order.
-- **Interaction is tap-to-pick-up / tap-to-place, not drag-and-drop** — deliberate, since this app is phone-first (see above) and native HTML5 drag doesn't work reliably on touch. Tap an unplaced pool card or a placed day card to "pick it up" (a banner shows what's held); tap an empty day to place it; tap an occupied day to swap the two. The small "×" on a placed card sends it straight back to the pool without picking anything up.
-- **Ingredient status is set upstream, never derived by this app.** `ingredients[].status` is one of `""`/`"on_hand"`/`"need_to_buy"`/`"on_list"`, rendered as color-coded chips on the Recipe Picker view (phaseIndex 3) under each candidate. The Recipe Picker procedure (vault's meal-plan-pipeline AGENTS.md) already cross-checks every verified ingredient against the pantry file and marks it on-hand vs. need-to-buy while researching — this just carries that existing judgment into the app instead of letting it evaporate into chat. Deliberately **not** computed here by string-matching an ingredient name against `pantry.items`/`wantList.items` — a naive match would be fragile ("chicken thighs" vs. pantry's "Chicken, boneless thighs, 1.5 lb") and would silently redo work already done correctly upstream.
+- **v11 (2026-12-22, Chris's request): `assignments[slot][day]` is an array, not a single candidate id** — a day can hold more than one card (e.g. several of Chris's personal lunches on one day). Pushing to it works the same as before: leave `assignments` empty (`[]` per day) and let Chris place things in the app. A track pushed before v11 with a single string per day, or Family Meals' old `main` slot, both read correctly via a fallback in `normalizeTrack()` — see the v11 SCHEMA_VERSION comment in `index.html`.
+- **Interaction is tap-to-pick-up / tap-to-place, not drag-and-drop** — deliberate, since this app is phone-first (see above) and native HTML5 drag doesn't work reliably on touch. Tap an unplaced pool card or a placed day card to "pick it up" (a banner shows what's held); tap a day to place it there, adding to whatever's already on that day. The small "×" on a placed card sends it straight back to the pool without picking anything up. (v11 dropped "tap an occupied day to swap" — with multiple cards per day, swap-with-what stops being well-defined, so placing always adds and removing is always the explicit "×".)
+- **Ingredient status is set upstream, never derived by this app.** `ingredients[].status` is one of `""`/`"on_hand"`/`"confirmed_purchase"`/`"need_to_buy"`/`"on_list"` (`confirmed_purchase` added 2026-12-22, same day as the Ingredients view below — Chris's call: bought but not yet put away is its own state, distinct from already on_hand), rendered as color-coded chips. The Recipe Picker procedure (vault's meal-plan-pipeline AGENTS.md) already cross-checks every verified ingredient against the pantry file and marks it on-hand vs. need-to-buy while researching — this just carries that existing judgment into the app instead of letting it evaporate into chat. Deliberately **not** computed here by string-matching an ingredient name against `pantry.items`/`wantList.items` — a naive match would be fragile ("chicken thighs" vs. pantry's "Chicken, boneless thighs, 1.5 lb") and would silently redo work already done correctly upstream.
+
+### Ingredient status view (added 2026-12-22, pulled out of Recipe Picker)
+
+A third view, toggled by the "Ingredients" button next to "Day Planner" — same independent-of-phaseIndex pattern, reachable any time. Chips used to render inline on Recipe Picker's candidate cards; Chris's call (same session as the pool-drawer redesign) was that ingredient status isn't something you check once while approving a recipe, it's a reference you come back to while building the cart or cooking mid-week, so it moved to its own view and Recipe Picker went back to being purely approve/reject.
+
+- **Scoped to `status === "approved"` tracks only** — a track still "Proposed" or "Needs changes" isn't locked in, so its ingredients aren't worth planning a shop around yet.
+- **Two sub-views**, a segmented control at the top: "Recipe by recipe" (every approved candidate, grouped by track, with its own chips — or "No ingredient data yet" if `ingredients` is empty) and "Combined list" (every approved candidate's ingredients deduped by exact `(status, name)` pair and grouped under On hand / Confirmed purchase / Need to buy / On grocery list / Status unknown — Chris's "click a button and see the overall list of ingredients"). Two recipes listing the same ingredient under *different* statuses show up in both buckets rather than the app guessing which is current; it never resolves that conflict on its own.
+- `approvedCandidatesByTrack()` in `index.html` is the one shared helper both sub-views build on.
 
 ## Pantry Check format for Codex
 
@@ -205,13 +214,13 @@ STATE = {
   adIntake: { capturedAt, items:[{item,category,notes}],
               sources:[{id,kind,url,storagePath,originalName,size,note,addedAt}] },   // items = curated ad; sources = raw upload/link — see "Ad Intake format"
   tracks:   {
-    dinner:   { label, status, summary, detail, rows:[{heading,text,meta}],
-                candidates:{main:[{id,text,meta,ingredients:[{name,status,note}]}]},
-                assignments:{main:{Mon..Sun: candidateId|""}},
+    dinner:   { label /* "Family Meals" */, status, summary, detail, rows:[{heading,text,meta}],
+                candidates:{breakfast:[...], lunch:[...], dinner:[{id,text,meta,ingredients:[{name,status,note}]}]},
+                assignments:{breakfast:{Mon..Sun:[candidateId,...]}, lunch:{...}, dinner:{...}},
                 changeRequests:[{text,requestedAt,resolved,resolvedAt}], include, weeksAhead },
-    lunch:    { ...same shape, slot key "main"... },
-    personal: { ...same shape, but candidates/assignments keyed "breakfast"/"lunch" instead of "main"... }
-  },   // candidates/assignments are the Day Planner's pool + 7-day grid, added v10 — see "Day Planner & ingredient status" below
+    lunch:    { ...same shape, slot key "main", assignments{Mon..Sun:[candidateId,...]}... },
+    personal: { ...same shape, candidates/assignments keyed "breakfast"/"lunch"... }
+  },   // candidates/assignments are the Day Planner's pool + 7-day grid, added v10; dinner's 3 slots + assignments-as-array added v11 — see "Day Planner & ingredient status" below
   cartBuild: { listBuilt, cartPopulated, note },   // see "Cart Build format"
   mealVisualizers: { dinner:{generatedUrl,generatedAt}, lunch:{...}, personal:{...} },   // see "Meal Visualizers format"
   orderPickup: { orderPlacedAt, pickupDate, pickupVerifiedAt, followUpNeeded, note },   // see "Order & Pickup format"

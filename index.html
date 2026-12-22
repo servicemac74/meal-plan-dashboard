@@ -24,6 +24,7 @@
     --approved-bg:#E4F1EC; --approved-fg:#1F4D41;
     --proposed-bg:#FBEEE1; --proposed-fg:#8A4A1D;
     --needs-bg:#FBEAE6; --needs-fg:#8A3A28;
+    --purchased-bg:#E3EDF7; --purchased-fg:#2A5A86;
     --warn:#C65D4B; --ok:#2F6F62; --am:#C98A2C;
   }
   *{box-sizing:border-box;}
@@ -281,6 +282,7 @@
   .ingredient-chip.on_hand{background:var(--approved-bg); color:var(--approved-fg); border-color:var(--approved-fg);}
   .ingredient-chip.need_to_buy{background:var(--needs-bg); color:var(--needs-fg); border-color:var(--needs-fg);}
   .ingredient-chip.on_list{background:var(--proposed-bg); color:var(--proposed-fg); border-color:var(--proposed-fg);}
+  .ingredient-chip.confirmed_purchase{background:var(--purchased-bg); color:var(--purchased-fg); border-color:var(--purchased-fg);}
   .candidate-card{
     border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:#FBFAF7;
   }
@@ -310,7 +312,8 @@
       <div class="sub" id="weekSub">&nbsp;</div>
     </div>
     <div style="display:flex; gap:6px; flex:none;">
-      <button class="gear-btn" id="dayPlannerBtn" onclick="toggleViewMode()" title="Plan which days this week's meals fall on">Day Planner</button>
+      <button class="gear-btn" id="dayPlannerBtn" onclick="toggleViewMode('planner')" title="Plan which days this week's meals fall on">Day Planner</button>
+      <button class="gear-btn" id="ingredientsBtn" onclick="toggleViewMode('ingredients')" title="Ingredient status for approved recipes">Ingredients</button>
       <button class="gear-btn" onclick="toggleSettings()" title="Load a new week / view history">&#9881;</button>
     </div>
   </div>
@@ -321,6 +324,7 @@
 
 <main>
   <div id="dayPlannerRoot" style="display:none;"></div>
+  <div id="ingredientsRoot" style="display:none;"></div>
 
   <div id="phaseModeRoot">
   <div class="phase-row" id="phaseRow"></div>
@@ -413,22 +417,25 @@
 //             exactly as before (a flat day-by-day legacy display list) —
 //             kept for backward compat with old pushes/history, and still
 //             what renders if a track has no `candidates` yet.
-//   candidates/assignments (added v10, 2026-12-22, Day Planner): the model
-//             behind the Day Planner view. `candidates` is keyed by SLOT_KEYS[id]
-//             ("main" for dinner/lunch, "breakfast"/"lunch" for personal) —
-//             each slot an array of {id, text, meta, ingredients:[{name,
-//             status, note}]}, the week's researched dish options, whether or
-//             not they've been placed on a day yet. `assignments` is the same
-//             slot keys, each a {Mon..Sun: candidateId|""} map saying which
-//             candidate (if any) is placed on that day. A candidate not
-//             referenced by any day in `assignments` is "in the pool" —
-//             unplaced, shown for dragging/tapping onto a day. Nothing here
+//   candidates/assignments (added v10, 2026-12-22, Day Planner; slots/array
+//             shape changed v11, same day): the model behind the Day Planner
+//             view. `candidates` is keyed by SLOT_KEYS[id] ("main" for Kids'
+//             Lunch; "breakfast"/"lunch"/"dinner" for Family Meals;
+//             "breakfast"/"lunch" for Personal) — each slot an array of {id,
+//             text, meta, ingredients:[{name, status, note}]}, the week's
+//             researched dish options, whether or not they've been placed on
+//             a day yet. `assignments` is the same slot keys, each a
+//             {Mon..Sun: [candidateId, ...]} map saying which candidate(s) (if
+//             any) are placed on that day — a day can hold more than one
+//             (v11, Chris's request: e.g. several personal lunches on one
+//             day). A candidate not referenced by any day in `assignments` is
+//             "in the pool" — unplaced, shown for tapping onto a day. Nothing here
 //             duplicates `rows`; a future pipeline push populates
 //             `candidates` instead of `rows` once this is in use, and
 //             Chris does the day-placement himself in the app (this is a
 //             review/organize action, not content generation — see AGENTS.md
 //             invariant 1). `ingredients[].status` is one of ""/"on_hand"/
-//             "need_to_buy"/"on_list" — set upstream by whichever session
+//             "confirmed_purchase"/"need_to_buy"/"on_list" — set upstream by whichever session
 //             researched the recipe (it already cross-checks the pantry file
 //             per the vault spec's Recipe Picker procedure), not computed by
 //             this app via string-matching. See README.md's Day Planner /
@@ -473,12 +480,15 @@
 var PHASE_NAMES = ["Pantry Check", "Ad Intake", "Item Picker", "Recipe Picker", "Meal Visualizers", "Cart Build + Prep Plan", "Order & Pickup / Follow-Up"];
 var TRACK_IDS = ["dinner", "lunch", "personal"];
 // Day Planner (v10): which slots each track places on the 7-day grid.
-// Dinner and Kids' Lunch place one dish a day ("main"); Personal places two
-// independent dishes a day (breakfast and lunch), each with its own pool —
-// Chris's call, 2026-12-22, since his existing rows already combine
-// "B: ... · L: ..." as one text string and he wants those planned/swapped
-// independently.
-var SLOT_KEYS = { dinner: ["main"], lunch: ["main"], personal: ["breakfast", "lunch"] };
+// Kids' Lunch places one dish a day ("main"); Family Meals and Personal each
+// place independent dishes across multiple named slots a day, so they can be
+// planned/swapped separately instead of living in one combined text string.
+// Family Dinner -> Family Meals (v11, 2026-12-22, Chris's request): Christmas
+// week needs a family breakfast and a family lunch alongside dinner, not just
+// dinner, so the old single "main" slot (which really only ever meant
+// "dinner") became "breakfast"/"lunch"/"dinner" — see the v11 DATA MODEL note
+// below for the migration from the old key.
+var SLOT_KEYS = { dinner: ["breakfast", "lunch", "dinner"], lunch: ["main"], personal: ["breakfast", "lunch"] };
 var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // v1: week + tracks + history. v2 (2026-11-30): added STATE.pantry (the raw
 // Pantry Check inventory + candidate recipes) — older saved data has no
@@ -528,12 +538,29 @@ var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // v10 (2026-12-22): added tracks.<id>.candidates / tracks.<id>.assignments
 // (the Day Planner's pool + 7-day grid, see SLOT_KEYS/DAY_KEYS above and the
 // DATA MODEL comment) and each candidate's ingredients[].status (on_hand/
-// need_to_buy/on_list), rendered as chips on the Recipe Picker view. Purely
+// confirmed_purchase/need_to_buy/on_list — "confirmed_purchase" added later
+// the same day, Chris's request: bought but not yet put away is a distinct
+// state from already on_hand), rendered as chips on the Ingredients view
+// (moved off Recipe Picker the same day — see README.md). Purely
 // additive — normalizeTrack() now takes a third `id` argument to know which
 // slot keys apply, and old tracks with no `candidates` default to an empty
 // per-slot array/assignment map and keep rendering from `rows` exactly as
 // before.
-var SCHEMA_VERSION = 10;
+// v11 (2026-12-22): two changes, same day, Chris's request while planning
+// Week 52's Christmas stretch:
+// (1) tracks.dinner's slots went from {main} to {breakfast,lunch,dinner} and
+//     its label from "Family Dinner" to "Family Meals" — the old "main" slot
+//     only ever meant dinner, so a track with no new "dinner" slot data yet
+//     falls back to reading its old "main" candidates/assignments as the new
+//     "dinner" slot (see normalizeTrack) — nothing already pushed is lost,
+//     but it's a read-time fallback, not a rewrite, so a track's *saved*
+//     `label` still says "Family Dinner" until something resaves it.
+// (2) tracks.<id>.assignments[slot][day] went from a single candidateId
+//     string to an array of candidateIds, across every track/slot (not just
+//     Family Meals) — Chris's request to put more than one dish in a day
+//     (e.g. several of Chris's personal lunches on one day). A single old
+//     string value normalizes to a one-item array; "" normalizes to [].
+var SCHEMA_VERSION = 11;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -628,7 +655,7 @@ function defaultState(){
     adIntake: { capturedAt: "", items: [], sources: [] },
     tracks: {
       dinner: {
-        label: "Family Dinner", status: "proposed",
+        label: "Family Meals", status: "proposed",
         summary: "7 dinners planned, serving 5 (3 adults + 2 of 3 kids).",
         detail: "Tap to see each night's meal.",
         rows: [
@@ -656,7 +683,7 @@ function defaultState(){
       personal: {
         label: "Personal Plan (Chris)", status: "proposed",
         summary: "~2,000 kcal/day · 3 repeating breakfasts, 2 lunches.",
-        detail: "Dinner comes from Family Dinner · tracked day-to-day in the OneDrive Meal Plan Pipeline folder.",
+        detail: "Dinner comes from Family Meals · tracked day-to-day in the OneDrive Meal Plan Pipeline folder.",
         rows: [
           {heading:"Mon", text:"B: Peanut butter raisin oats · L: Two turkey-cheddar wraps", meta:"1,810 cal"},
           {heading:"Tue", text:"B: Egg and cheddar bagel · L: Two turkey-cheddar wraps", meta:"1,805 cal"},
@@ -708,7 +735,7 @@ function _fbArr(val){
 function normalizeIngredient(i){
   if(typeof i === "string") return { name: i, status: "", note: "" };
   i = i || {};
-  var status = (i.status === "on_hand" || i.status === "need_to_buy" || i.status === "on_list") ? i.status : "";
+  var status = (i.status === "on_hand" || i.status === "need_to_buy" || i.status === "on_list" || i.status === "confirmed_purchase") ? i.status : "";
   return { name: String(i.name || ""), status: status, note: String(i.note || "") };
 }
 function normalizeCandidate(c){
@@ -722,7 +749,7 @@ function normalizeCandidate(c){
 }
 function emptyAssignments(){
   var o = {};
-  DAY_KEYS.forEach(function(d){ o[d] = ""; });
+  DAY_KEYS.forEach(function(d){ o[d] = []; });
   return o;
 }
 function normalizeTrack(t, fallbackLabel, id){
@@ -740,10 +767,18 @@ function normalizeTrack(t, fallbackLabel, id){
   var slots = SLOT_KEYS[id] || ["main"];
   var candidates = {}, assignments = {};
   slots.forEach(function(slot){
-    candidates[slot] = _fbArr((t.candidates || {})[slot]).map(normalizeCandidate);
-    var incomingA = (t.assignments || {})[slot] || {};
+    // v11: dinner's old single "main" slot only ever meant "dinner" — if
+    // nothing's been pushed to the new "dinner" slot yet, read the old "main"
+    // key instead so a track pushed before this version doesn't go blank.
+    var legacyKey = (id === "dinner" && slot === "dinner" && !((t.candidates || {}).dinner) && (t.candidates || {}).main) ? "main" : slot;
+    candidates[slot] = _fbArr((t.candidates || {})[legacyKey]).map(normalizeCandidate);
+    var incomingA = (t.assignments || {})[legacyKey] || {};
     var a = emptyAssignments();
-    DAY_KEYS.forEach(function(d){ if(incomingA[d]) a[d] = String(incomingA[d]); });
+    DAY_KEYS.forEach(function(d){
+      var v = incomingA[d];
+      if(!v) return; // already [] from emptyAssignments()
+      a[d] = (typeof v === "string") ? [v] : _fbArr(v).map(String).filter(Boolean);
+    });
     assignments[slot] = a;
   });
   return {
@@ -925,11 +960,12 @@ STATE = loadLocal() || normalizeState(defaultState());
 var _expanded = { dinner: true, lunch: false, personal: false };
 var _settingsOpen = false;
 
-// Day Planner display state — never synced, resets to defaults on reload.
-var _viewMode = "phases"; // "phases" | "planner"
+// Day Planner / Ingredients display state — never synced, resets to defaults on reload.
+var _viewMode = "phases"; // "phases" | "planner" | "ingredients"
 var _plannerFilter = "all"; // "all" | "dinner" | "lunch" | "personal"
 var _picked = null; // {trackId, slot, candidateId} — the card currently "picked up" for tap-to-place
 var _poolDrawerOpen = true; // Day Planner's pool drawer (see render note below) — collapsible, open by default
+var _ingredientsView = "recipes"; // "recipes" | "combined" — see INGREDIENT STATUS VIEW below
 
 // ============================================================================
 // MULTI-WEEK TABLE — STATE.weeks/currentWeekId bookkeeping. See the DATA
@@ -1014,17 +1050,25 @@ function weekIsEmpty(){
 // ============================================================================
 function render(){
   document.getElementById('weekTitle').textContent = STATE.week.label;
-  document.getElementById('weekSub').textContent = STATE.week.dateRange + (_viewMode === "planner" ? " · plan which day each dish falls on" : " · review, flag, and set next run here");
+  var subSuffix = _viewMode === "planner" ? " · plan which day each dish falls on" :
+    _viewMode === "ingredients" ? " · ingredient status for approved recipes" :
+    " · review, flag, and set next run here";
+  document.getElementById('weekSub').textContent = STATE.week.dateRange + subSuffix;
   document.getElementById('dayPlannerBtn').classList.toggle('on', _viewMode === "planner");
+  document.getElementById('ingredientsBtn').classList.toggle('on', _viewMode === "ingredients");
+
+  document.getElementById('phaseModeRoot').style.display = (_viewMode === "phases") ? '' : 'none';
+  document.getElementById('dayPlannerRoot').style.display = (_viewMode === "planner") ? '' : 'none';
+  document.getElementById('ingredientsRoot').style.display = (_viewMode === "ingredients") ? '' : 'none';
 
   if(_viewMode === "planner"){
-    document.getElementById('phaseModeRoot').style.display = 'none';
-    document.getElementById('dayPlannerRoot').style.display = '';
     document.getElementById('dayPlannerRoot').innerHTML = renderDayPlanner();
     return;
   }
-  document.getElementById('phaseModeRoot').style.display = '';
-  document.getElementById('dayPlannerRoot').style.display = 'none';
+  if(_viewMode === "ingredients"){
+    document.getElementById('ingredientsRoot').innerHTML = renderIngredientsView();
+    return;
+  }
 
   var idx = STATE.week.phaseIndex;
   var phaseHtml = PHASE_NAMES.map(function(name, i){
@@ -1080,8 +1124,8 @@ function render(){
 // reclaim space when not needed. `renderDayPlanner()`'s own wrapper reserves
 // bottom padding so the fixed drawer never covers Sunday's row.
 // ============================================================================
-function toggleViewMode(){
-  _viewMode = (_viewMode === "planner") ? "phases" : "planner";
+function toggleViewMode(mode){
+  _viewMode = (_viewMode === mode) ? "phases" : mode;
   _picked = null;
   render();
 }
@@ -1097,53 +1141,71 @@ function pickUpFromPool(trackId, slot, candId){
   _picked = { trackId: trackId, slot: slot, candidateId: candId, originDay: null };
   render();
 }
-function pickUpFromDay(trackId, slot, day){
-  var candId = STATE.tracks[trackId].assignments[slot][day];
-  if(!candId) return; // tapping an empty day with nothing picked up is a no-op
+// v11: a day-slot can hold more than one card (Chris's request — e.g.
+// several personal lunches on one day), so picking up is now per-card (tap
+// the card itself) rather than "whatever's in this day" — a day with 2+
+// cards would otherwise be ambiguous about which one you meant.
+function pickUpFromDay(trackId, slot, day, candId){
+  if(!candId) return;
   _picked = { trackId: trackId, slot: slot, candidateId: candId, originDay: day };
   render();
 }
 function cancelPick(){ _picked = null; render(); }
-function unassignDay(trackId, slot, day, evt){
+function unassignDay(trackId, slot, day, candId, evt){
   if(evt){ evt.stopPropagation(); }
-  STATE.tracks[trackId].assignments[slot][day] = "";
-  if(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day) _picked = null;
+  var arr = STATE.tracks[trackId].assignments[slot][day];
+  var idx = arr.indexOf(candId);
+  if(idx !== -1) arr.splice(idx, 1);
+  if(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day && _picked.candidateId === candId) _picked = null;
   persist();
 }
-// Tapping a day cell: nothing held -> pick up whatever's already there (or
-// no-op if empty). Something held -> place it here; if it came from another
-// day (not the pool), that day gets whatever this one had (a move, or a
-// swap if this one wasn't empty) rather than duplicating the card.
+// Tapping empty space in a day cell (not a specific card — those call
+// pickUpFromDay directly and stop propagation): nothing held is a no-op.
+// Something held -> adds it to this day's list, removing it from wherever it
+// came from first so it's never in two places. v11 dropped "tap an occupied
+// day to swap" — with multiple cards per day, "swap with what" stops being
+// well-defined, so placing always appends instead; removing a specific card
+// is always the explicit "x" on that card.
 function placeOnDay(trackId, slot, day){
-  if(!_picked){ pickUpFromDay(trackId, slot, day); return; }
+  if(!_picked) return;
   if(_picked.trackId !== trackId || _picked.slot !== slot) return; // shouldn't happen — cells only call this for their own track/slot
   var a = STATE.tracks[trackId].assignments[slot];
-  var existing = a[day];
-  a[day] = _picked.candidateId;
-  if(_picked.originDay) a[_picked.originDay] = existing;
+  if(_picked.originDay){
+    var fromArr = a[_picked.originDay];
+    var idx = fromArr.indexOf(_picked.candidateId);
+    if(idx !== -1) fromArr.splice(idx, 1);
+  }
+  if(a[day].indexOf(_picked.candidateId) === -1) a[day].push(_picked.candidateId);
   _picked = null;
   persist();
 }
 
 function renderDaySlot(trackId, slot, day, isSub){
-  var candId = STATE.tracks[trackId].assignments[slot][day];
-  var cand = candId ? findCandidate(trackId, slot, candId) : null;
-  var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day && cand && _picked.candidateId === cand.id);
-  var isDropTarget = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && !isThisPicked);
-  var cls = 'day-slot' + (isSub ? ' subslot' : '') + (!cand ? ' empty' : '') + (isDropTarget ? ' droptarget' : '');
-  var inner;
-  if(cand){
-    var slotTag = isSub ? ('<b>' + esc(slot.charAt(0).toUpperCase() + slot.slice(1)) + ':</b> ') : '';
-    inner = '<div class="placed-card-wrap">' +
-      '<div class="card' + (isThisPicked ? ' picked' : '') + '">' +
+  var ids = STATE.tracks[trackId].assignments[slot][day];
+  var cands = ids.map(function(id){ return findCandidate(trackId, slot, id); }).filter(Boolean);
+  var isDropTarget = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay !== day);
+  var cls = 'day-slot' + (isSub ? ' subslot' : '') + (!cands.length ? ' empty' : '') + (isDropTarget ? ' droptarget' : '');
+  var slotTag = isSub ? ('<b>' + esc(slot.charAt(0).toUpperCase() + slot.slice(1)) + ':</b> ') : '';
+  // With a card already filling most/all of a day-slot cell, there's often
+  // no empty space left to tap for "place here" once a card is held — so
+  // while something's held, a tap ANYWHERE in the cell (a card or the gaps
+  // around it) places it here instead of picking up whatever was tapped;
+  // only when nothing's held does tapping a specific card pick it up.
+  var cardTapAction = _picked
+    ? "placeOnDay('" + trackId + "','" + slot + "','" + day + "')"
+    : null; // set per-card below (pickUpFromDay needs that card's id)
+  var inner = cands.map(function(cand){
+    var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day && _picked.candidateId === cand.id);
+    var action = cardTapAction || ("pickUpFromDay('" + trackId + "','" + slot + "','" + day + "','" + cand.id + "')");
+    return '<div class="placed-card-wrap">' +
+      '<div class="card' + (isThisPicked ? ' picked' : '') + '" onclick="event.stopPropagation(); ' + action + '">' +
         '<div class="card-text">' + slotTag + esc(cand.text) + '</div>' +
         (cand.meta ? '<div class="card-meta">' + esc(cand.meta) + '</div>' : '') +
       '</div>' +
-      '<button class="unassign-btn" title="Send back to pool" onclick="unassignDay(\'' + trackId + '\',\'' + slot + '\',\'' + day + '\',event)">&times;</button>' +
+      '<button class="unassign-btn" title="Send back to pool" onclick="unassignDay(\'' + trackId + '\',\'' + slot + '\',\'' + day + '\',\'' + cand.id + '\',event)">&times;</button>' +
     '</div>';
-  } else {
-    inner = '<div class="day-slot-empty-label">' + (isSub ? esc(slot.charAt(0).toUpperCase() + slot.slice(1)) : '&mdash;') + '</div>';
-  }
+  }).join('');
+  if(!cands.length) inner = '<div class="day-slot-empty-label">' + (isSub ? esc(slot.charAt(0).toUpperCase() + slot.slice(1)) : '&mdash;') + '</div>';
   return '<div class="' + cls + '" onclick="placeOnDay(\'' + trackId + '\',\'' + slot + '\',\'' + day + '\')">' + inner + '</div>';
 }
 function renderPlannerCell(trackId, day){
@@ -1154,7 +1216,8 @@ function renderPlannerCell(trackId, day){
 // candidates are still unplaced, used for the drawer's collapsed badge.
 function unplacedFor(trackId, slot){
   var assigned = STATE.tracks[trackId].assignments[slot];
-  var assignedIds = DAY_KEYS.map(function(d){ return assigned[d]; }).filter(Boolean);
+  var assignedIds = [];
+  DAY_KEYS.forEach(function(d){ assignedIds = assignedIds.concat(assigned[d]); });
   var all = STATE.tracks[trackId].candidates[slot] || [];
   return all.filter(function(c){ return assignedIds.indexOf(c.id) === -1; });
 }
@@ -1180,7 +1243,7 @@ function renderPlannerPool(trackId){
   return { html: '<div class="pool-track"><div class="pool-track-label">' + esc(label) + '</div>' + body + '</div>', count: count };
 }
 function renderDayPlanner(){
-  var filters = [["all","All three"], ["dinner","Dinner"], ["personal","Personal"], ["lunch","Kids' Lunch"]];
+  var filters = [["all","All three"], ["dinner","Family Meals"], ["personal","Personal"], ["lunch","Kids' Lunch"]];
   var segsHtml = filters.map(function(f){
     return '<button class="seg-btn' + (_plannerFilter === f[0] ? ' on' : '') + '" onclick="setPlannerFilter(\'' + f[0] + '\')">' + esc(f[1]) + '</button>';
   }).join('');
@@ -1219,7 +1282,7 @@ function renderDayPlanner(){
   return '' +
     '<div style="padding-bottom:' + scrollPad + ';">' +
       '<div class="planner-segs">' + segsHtml + '</div>' +
-      '<div class="planner-hint">Tap a card in the pool below to pick it up, then tap a day above to place it there (tap an occupied day to swap). The &times; on a placed card sends it straight back to the pool.</div>' +
+      '<div class="planner-hint">Tap a card to pick it up, then tap a day above to place it there — a day can hold more than one. Tap a placed card to pick it back up and move it; the &times; sends it straight back to the pool.</div>' +
       banner +
       '<div class="planner-cols">' + headRow + dayRows + '</div>' +
     '</div>' +
@@ -1574,10 +1637,10 @@ function removeAdIntakeSource(id){
 // Day Planner's assignments map stays the one source of truth.
 function assignedDayFor(trackId, slot, candId){
   var a = STATE.tracks[trackId].assignments[slot];
-  for(var i=0; i<DAY_KEYS.length; i++){ if(a[DAY_KEYS[i]] === candId) return DAY_KEYS[i]; }
+  for(var i=0; i<DAY_KEYS.length; i++){ if(a[DAY_KEYS[i]].indexOf(candId) !== -1) return DAY_KEYS[i]; }
   return null;
 }
-var INGREDIENT_STATUS_LABEL = { on_hand: "on hand", need_to_buy: "need to buy", on_list: "on grocery list", "": "status unknown" };
+var INGREDIENT_STATUS_LABEL = { on_hand: "on hand", confirmed_purchase: "confirmed purchase", need_to_buy: "need to buy", on_list: "on grocery list", "": "status unknown" };
 // Ingredient chips (v10) — status is set upstream by whichever session
 // researched the recipe, not derived here by string-matching (see the DATA
 // MODEL comment's v10 note). This only renders what's already on the
@@ -1589,6 +1652,84 @@ function renderIngredientChips(ingredients){
     return '<span class="ingredient-chip ' + (i.status||'') + '" title="' + esc(INGREDIENT_STATUS_LABEL[i.status] || i.status) + (i.note ? ' — '+esc(i.note) : '') + '">' + esc(i.name) + '</span>';
   }).join('') + '</div>';
 }
+// ============================================================================
+// INGREDIENT STATUS VIEW (added 2026-12-22) — pulled out of Recipe Picker's
+// candidate cards at Chris's request: ingredient status isn't something you
+// check once while approving recipes, it's a reference you want again while
+// building the cart or cooking mid-week, so it gets its own header toggle
+// (same "independent of phaseIndex" pattern as the Day Planner) instead of a
+// slot in the linear phase stepper. Scoped to APPROVED tracks only — a
+// recipe still Proposed/Needs changes isn't locked in, so its ingredients
+// aren't worth planning a shop around yet. Two sub-views: recipe-by-recipe
+// (each approved candidate's own chips, same renderIngredientChips as
+// before) and a combined list — every approved candidate's ingredients,
+// deduped by exact (status, name) pair and grouped by status — Chris's
+// "click a button and see the overall list of ingredients." This never sets
+// or infers status itself, same rule as renderIngredientChips above.
+// ============================================================================
+function approvedCandidatesByTrack(){
+  return TRACK_IDS.map(function(id){
+    var t = STATE.tracks[id];
+    if(t.status !== "approved") return null;
+    var items = [];
+    SLOT_KEYS[id].forEach(function(slot){
+      (t.candidates[slot]||[]).forEach(function(c){ items.push({ slot: slot, candidate: c }); });
+    });
+    if(!items.length) return null;
+    return { id: id, label: t.label, items: items };
+  }).filter(Boolean);
+}
+function renderIngredientsRecipes(){
+  var tracks = approvedCandidatesByTrack();
+  if(!tracks.length) return '<div class="pool-empty">No approved recipes with ingredient data yet.</div>';
+  return tracks.map(function(tr){
+    var slotMulti = SLOT_KEYS[tr.id].length > 1;
+    var cards = tr.items.map(function(it){
+      var c = it.candidate;
+      var slotLabel = slotMulti ? (it.slot.charAt(0).toUpperCase()+it.slot.slice(1)+' — ') : '';
+      return '<div class="candidate-card">' +
+        '<div class="candidate-card-head"><div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div></div>' +
+        (c.ingredients.length ? renderIngredientChips(c.ingredients) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
+      '</div>';
+    }).join('');
+    return '<div class="pool-track"><div class="pool-track-label">'+esc(tr.label)+'</div>'+cards+'</div>';
+  }).join('');
+}
+function renderIngredientsCombined(){
+  var tracks = approvedCandidatesByTrack();
+  var buckets = { on_hand: [], confirmed_purchase: [], need_to_buy: [], on_list: [], "": [] };
+  var seen = {};
+  tracks.forEach(function(tr){
+    tr.items.forEach(function(it){
+      it.candidate.ingredients.forEach(function(ing){
+        var key = ing.status + '|' + ing.name;
+        if(seen[key]) return;
+        seen[key] = true;
+        buckets[ing.status].push(ing.name);
+      });
+    });
+  });
+  var order = ["on_hand", "confirmed_purchase", "need_to_buy", "on_list", ""];
+  if(!order.some(function(k){ return buckets[k].length; })){
+    return '<div class="pool-empty">No ingredient data yet on any approved recipe.</div>';
+  }
+  return order.filter(function(k){ return buckets[k].length; }).map(function(k){
+    return '<div class="pool-section"><div class="pool-label">'+esc(INGREDIENT_STATUS_LABEL[k])+' ('+buckets[k].length+')</div>' +
+      '<div class="ingredient-chips">' + buckets[k].slice().sort().map(function(n){
+        return '<span class="ingredient-chip '+k+'">'+esc(n)+'</span>';
+      }).join('') + '</div></div>';
+  }).join('');
+}
+function renderIngredientsView(){
+  var segs = [["recipes","Recipe by recipe"],["combined","Combined list"]];
+  var segHtml = '<div class="planner-segs">' + segs.map(function(s){
+    return '<button class="seg-btn'+(_ingredientsView===s[0]?' on':'')+'" onclick="setIngredientsView(\''+s[0]+'\')">'+esc(s[1])+'</button>';
+  }).join('') + '</div>';
+  var hint = '<div class="planner-hint">Status is set upstream by whichever session researched each recipe — only approved recipes are shown here.</div>';
+  return segHtml + hint + (_ingredientsView === "combined" ? renderIngredientsCombined() : renderIngredientsRecipes());
+}
+function setIngredientsView(v){ _ingredientsView = v; render(); }
+
 function renderCandidatesBlock(id){
   var t = STATE.tracks[id];
   var slots = SLOT_KEYS[id];
@@ -1605,12 +1746,11 @@ function renderCandidatesBlock(id){
           '<div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div>' +
           '<div class="candidate-day-badge'+(day?'':' unplaced')+'">'+(day?day:'Unplaced')+'</div>' +
         '</div>' +
-        renderIngredientChips(c.ingredients) +
       '</div>';
     }).join('');
   }).join('');
   return '<div class="candidates-block">' + body + '</div>' +
-    '<div class="pool-empty" style="margin-top:6px;">Day shown is from the Day Planner (top-right) — place or move dishes there, not here.</div>';
+    '<div class="pool-empty" style="margin-top:6px;">Day shown is from the Day Planner (top-right) — place or move dishes there, not here. Ingredient status for approved recipes is on the Ingredients view (top-right), not here.</div>';
 }
 
 function renderTrackCard(id){
