@@ -222,7 +222,7 @@
   .planner-day-label{font-size:11px; font-weight:700; color:var(--muted2); display:flex; align-items:center; padding-left:2px;}
   .day-slot{
     border:1.5px dashed var(--line); border-radius:10px; background:var(--paper);
-    padding:6px; min-height:46px; display:flex; flex-direction:column; gap:4px; cursor:pointer;
+    padding:6px; min-height:46px; display:flex; flex-direction:column; gap:4px;
   }
   .day-slot.empty{justify-content:center; align-items:center;}
   .day-slot.empty .day-slot-empty-label{font-size:10.5px; color:var(--muted2); font-style:italic;}
@@ -1156,12 +1156,31 @@ function render(){
 // phaseIndex, with the week switcher still active, so Chris can plan ahead
 // without leaving the current phase screen.
 //
-// Interaction model: tap-to-pick-up / tap-to-place, not HTML5 drag-and-drop
-// — this app is phone-first (README) and native drag doesn't work reliably
-// on touch. Tapping an unplaced pool card or a placed day card "picks it
-// up" (highlighted + a banner); tapping an empty day places it there;
-// tapping an already-occupied day swaps the two. The small "x" on a placed
-// card sends it straight back to the pool without picking anything up.
+// Interaction model (changed 2026-12-22, Chris's feedback: tap-to-pick-up/
+// tap-to-place was "counterintuitive") — custom Pointer Events drag-and-drop,
+// NOT native HTML5 draggable/dragstart/drop: HTML5 DnD doesn't work reliably
+// on touch (this app is phone-first, per README), but the Pointer Events API
+// (pointerdown/pointermove/pointerup) has solid modern touch support, so it's
+// used directly instead. A plain tap and a drag are disambiguated by a small
+// movement threshold (DRAG_THRESHOLD, see startDrag/onDragMove below):
+// - pointerdown on a card just records the start position — nothing happens
+//   yet, so a tap that never moves isn't penalized.
+// - if the pointer moves past the threshold before release, it's a drag: the
+//   card itself goes `position:fixed` (.card.dragging, already styled below)
+//   and follows the pointer; `document.elementFromPoint()` finds the
+//   `.day-slot` underneath on every move and highlights it (reusing the
+//   existing `.droptarget` style) as a drop target when it matches the
+//   card's own track/slot. Releasing over a valid target moves the card
+//   there (moveCard); releasing anywhere else, if the card came from a day,
+//   sends it back to the pool (same as the "x" button) — releasing a
+//   pool-origin card outside a target is a no-op.
+// - if the pointer never crosses the threshold before release, it's a tap:
+//   this now ONLY opens/closes the read-only detail card (_picked) — it no
+//   longer arms a "tap a day to place it" mode, so viewing a recipe and
+//   moving a card are two separate, unambiguous gestures instead of one
+//   tap meaning different things depending on what's already held.
+// The small "x" on a placed card still sends it straight back to the pool
+// without touching anything else.
 //
 // Pool layout (changed 2026-12-22, Chris's feedback): the pool used to sit
 // in normal document flow below the whole 7-day grid, which on a 7-row
@@ -1186,48 +1205,99 @@ function findCandidate(trackId, slot, candId){
   for(var i=0; i<list.length; i++){ if(list[i].id === candId) return list[i]; }
   return null;
 }
-function pickUpFromPool(trackId, slot, candId){
-  _picked = { trackId: trackId, slot: slot, candidateId: candId, originDay: null };
-  render();
-}
-// v11: a day-slot can hold more than one card (Chris's request — e.g.
-// several personal lunches on one day), so picking up is now per-card (tap
-// the card itself) rather than "whatever's in this day" — a day with 2+
-// cards would otherwise be ambiguous about which one you meant.
-function pickUpFromDay(trackId, slot, day, candId){
-  if(!candId) return;
-  _picked = { trackId: trackId, slot: slot, candidateId: candId, originDay: day };
-  render();
-}
+// _picked is now purely "whose detail card is showing" — view-only, no
+// placement semantics (see the interaction-model comment above).
 function cancelPick(){ _picked = null; render(); }
 function unassignDay(trackId, slot, day, candId, evt){
   if(evt){ evt.stopPropagation(); }
-  var arr = STATE.tracks[trackId].assignments[slot][day];
-  var idx = arr.indexOf(candId);
-  if(idx !== -1) arr.splice(idx, 1);
-  if(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day && _picked.candidateId === candId) _picked = null;
-  persist();
+  moveCard(trackId, slot, day, candId, null);
 }
-// Tapping empty space in a day cell (not a specific card — those call
-// pickUpFromDay directly and stop propagation): nothing held is a no-op.
-// Something held -> adds it to this day's list, removing it from wherever it
-// came from first so it's never in two places. v11 dropped "tap an occupied
-// day to swap" — with multiple cards per day, "swap with what" stops being
-// well-defined, so placing always appends instead; removing a specific card
-// is always the explicit "x" on that card.
-function placeOnDay(trackId, slot, day){
-  if(!_picked) return;
-  if(_picked.trackId !== trackId || _picked.slot !== slot) return; // shouldn't happen — cells only call this for their own track/slot
+// Core move: fromDay null means "came from the pool", toDay null means
+// "send to the pool" — used by both the drag-drop gesture (onDragEnd below)
+// and the "x" unassign button. A day can hold more than one card (Chris's
+// request — e.g. several personal lunches on one day), so this always
+// appends to toDay rather than swapping with whatever's already there.
+function moveCard(trackId, slot, fromDay, candId, toDay){
   var a = STATE.tracks[trackId].assignments[slot];
-  if(_picked.originDay){
-    var fromArr = a[_picked.originDay];
-    var idx = fromArr.indexOf(_picked.candidateId);
-    if(idx !== -1) fromArr.splice(idx, 1);
+  if(fromDay){
+    var idx = a[fromDay].indexOf(candId);
+    if(idx !== -1) a[fromDay].splice(idx, 1);
   }
-  if(a[day].indexOf(_picked.candidateId) === -1) a[day].push(_picked.candidateId);
-  _picked = null;
+  if(toDay && a[toDay].indexOf(candId) === -1) a[toDay].push(candId);
   persist();
 }
+
+// ----------------------------------------------------------------------
+// Pointer Events drag-and-drop (see the interaction-model comment above for
+// why Pointer Events rather than native HTML5 drag). _drag is transient,
+// UI-only state — never part of STATE, never persisted — tracking one
+// in-progress gesture from pointerdown to pointerup/pointercancel.
+// ----------------------------------------------------------------------
+var _drag = null; // {trackId, slot, candId, originDay, pointerId, startX, startY, elStartLeft, elStartTop, dragging, el}
+var DRAG_THRESHOLD = 9; // px of movement before a tap becomes a drag
+
+function startDrag(evt, trackId, slot, candId, originDay){
+  if(evt.pointerType === 'mouse' && evt.button !== 0) return;
+  if(_drag) return; // a gesture is already in flight (e.g. second touch) — ignore
+  _drag = {
+    trackId: trackId, slot: slot, candId: candId, originDay: originDay || null,
+    pointerId: evt.pointerId, startX: evt.clientX, startY: evt.clientY,
+    dragging: false, el: evt.currentTarget
+  };
+}
+function _dragDaySlotUnder(x, y){
+  var el = document.elementFromPoint(x, y);
+  return el ? el.closest('.day-slot') : null;
+}
+function _dragMatchingTarget(x, y, trackId, slot){
+  var el = _dragDaySlotUnder(x, y);
+  if(!el || el.dataset.trackId !== trackId || el.dataset.slot !== slot) return null;
+  return el;
+}
+function onDragMove(evt){
+  if(!_drag || evt.pointerId !== _drag.pointerId) return;
+  var dx = evt.clientX - _drag.startX, dy = evt.clientY - _drag.startY;
+  if(!_drag.dragging){
+    if(Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    var r = _drag.el.getBoundingClientRect();
+    _drag.elStartLeft = r.left; _drag.elStartTop = r.top;
+    _drag.el.style.setProperty('--drag-w', r.width + 'px');
+    _drag.el.classList.add('dragging');
+    _drag.dragging = true;
+  }
+  evt.preventDefault();
+  _drag.el.style.left = (_drag.elStartLeft + dx) + 'px';
+  _drag.el.style.top = (_drag.elStartTop + dy) + 'px';
+  var prevTarget = document.querySelector('.day-slot.droptarget');
+  var target = _dragMatchingTarget(evt.clientX, evt.clientY, _drag.trackId, _drag.slot);
+  if(prevTarget && prevTarget !== target) prevTarget.classList.remove('droptarget');
+  if(target) target.classList.add('droptarget');
+}
+function onDragEnd(evt){
+  if(!_drag || evt.pointerId !== _drag.pointerId) return;
+  var d = _drag; _drag = null;
+  var prevTarget = document.querySelector('.day-slot.droptarget');
+  if(prevTarget) prevTarget.classList.remove('droptarget');
+  if(d.dragging){
+    d.el.classList.remove('dragging');
+    d.el.style.left = ''; d.el.style.top = '';
+    var target = _dragMatchingTarget(evt.clientX, evt.clientY, d.trackId, d.slot);
+    if(target){
+      moveCard(d.trackId, d.slot, d.originDay, d.candId, target.dataset.day);
+    } else if(d.originDay){
+      moveCard(d.trackId, d.slot, d.originDay, d.candId, null); // dropped off any day -> back to pool
+    }
+    // else: pool-origin card dropped on nothing valid — no-op, stays put.
+  } else {
+    // Never crossed the drag threshold: a plain tap, open/close the detail card.
+    var already = _picked && _picked.trackId === d.trackId && _picked.slot === d.slot && _picked.candidateId === d.candId;
+    _picked = already ? null : { trackId: d.trackId, slot: d.slot, candidateId: d.candId };
+    render();
+  }
+}
+document.addEventListener('pointermove', onDragMove, { passive: false });
+document.addEventListener('pointerup', onDragEnd);
+document.addEventListener('pointercancel', onDragEnd);
 
 // At-a-glance ingredient readiness for a Day Planner card (Chris's request,
 // 2026-12-22) — worst-status-wins so a card never reads "ready" on a partial
@@ -1248,22 +1318,16 @@ function aggregateIngredientStatus(ingredients){
 function renderDaySlot(trackId, slot, day, isSub){
   var ids = STATE.tracks[trackId].assignments[slot][day];
   var cands = ids.map(function(id){ return findCandidate(trackId, slot, id); }).filter(Boolean);
-  var isDropTarget = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay !== day);
-  var cls = 'day-slot' + (isSub ? ' subslot' : '') + (!cands.length ? ' empty' : '') + (isDropTarget ? ' droptarget' : '');
+  var cls = 'day-slot' + (isSub ? ' subslot' : '') + (!cands.length ? ' empty' : '');
   var slotTag = isSub ? ('<b>' + esc(slot.charAt(0).toUpperCase() + slot.slice(1)) + ':</b> ') : '';
-  // With a card already filling most/all of a day-slot cell, there's often
-  // no empty space left to tap for "place here" once a card is held — so
-  // while something's held, a tap ANYWHERE in the cell (a card or the gaps
-  // around it) places it here instead of picking up whatever was tapped;
-  // only when nothing's held does tapping a specific card pick it up.
-  var cardTapAction = _picked
-    ? "placeOnDay('" + trackId + "','" + slot + "','" + day + "')"
-    : null; // set per-card below (pickUpFromDay needs that card's id)
+  // data-track-id/slot/day identify this cell as a drag-drop target — see
+  // onDragMove/onDragEnd above, which hit-test via elementFromPoint().
+  var dataAttrs = ' data-track-id="' + trackId + '" data-slot="' + slot + '" data-day="' + day + '"';
   var inner = cands.map(function(cand){
-    var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day && _picked.candidateId === cand.id);
-    var action = cardTapAction || ("pickUpFromDay('" + trackId + "','" + slot + "','" + day + "','" + cand.id + "')");
+    var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.candidateId === cand.id);
+    var down = "startDrag(event,'" + trackId + "','" + slot + "','" + cand.id + "','" + day + "')";
     return '<div class="placed-card-wrap">' +
-      '<div class="card status-' + aggregateIngredientStatus(cand.ingredients) + (isThisPicked ? ' picked' : '') + '" onclick="event.stopPropagation(); ' + action + '">' +
+      '<div class="card status-' + aggregateIngredientStatus(cand.ingredients) + (isThisPicked ? ' picked' : '') + '" onpointerdown="event.stopPropagation(); ' + down + '">' +
         '<div class="card-text">' + slotTag + esc(cand.text) + '</div>' +
         (cand.meta ? '<div class="card-meta">' + esc(cand.meta) + '</div>' : '') +
       '</div>' +
@@ -1271,7 +1335,7 @@ function renderDaySlot(trackId, slot, day, isSub){
     '</div>';
   }).join('');
   if(!cands.length) inner = '<div class="day-slot-empty-label">' + (isSub ? esc(slot.charAt(0).toUpperCase() + slot.slice(1)) : '&mdash;') + '</div>';
-  return '<div class="' + cls + '" onclick="placeOnDay(\'' + trackId + '\',\'' + slot + '\',\'' + day + '\')">' + inner + '</div>';
+  return '<div class="' + cls + '"' + dataAttrs + '>' + inner + '</div>';
 }
 function renderPlannerCell(trackId, day){
   var slots = SLOT_KEYS[trackId];
@@ -1296,8 +1360,8 @@ function renderPlannerPool(trackId){
     count += pool.length;
     var slotLabel = slots.length > 1 ? (slot.charAt(0).toUpperCase() + slot.slice(1) + ' pool') : 'Pool';
     var cardsHtml = pool.map(function(c){
-      var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && !_picked.originDay && _picked.candidateId === c.id);
-      return '<div class="card status-' + aggregateIngredientStatus(c.ingredients) + (isThisPicked ? ' picked' : '') + '" onclick="pickUpFromPool(\'' + trackId + '\',\'' + slot + '\',\'' + c.id + '\')">' +
+      var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.candidateId === c.id);
+      return '<div class="card status-' + aggregateIngredientStatus(c.ingredients) + (isThisPicked ? ' picked' : '') + '" onpointerdown="startDrag(event,\'' + trackId + '\',\'' + slot + '\',\'' + c.id + '\',null)">' +
         '<div class="card-text">' + esc(c.text) + '</div>' +
         (c.meta ? '<div class="card-meta">' + esc(c.meta) + '</div>' : '') +
       '</div>';
@@ -1319,7 +1383,10 @@ function renderPlannerPool(trackId){
 // Triggers off `_picked` regardless of whether it came from the pool or a
 // day, same as the thin banner it replaces.
 function renderPickedDetailCard(cand){
-  if(!cand) return '<div class="planner-picked-banner"><span>Tap a day to place it.</span><button onclick="cancelPick()">Cancel</button></div>';
+  // Always render something, even when data is missing or the picked
+  // candidate can no longer be found — Chris's request: a card should never
+  // just fail to open or go quietly blank, it should say what's missing.
+  if(!cand) return '<div class="planner-picked-banner"><span>Couldn\'t find that card\'s data — it may have been moved or removed.</span><button onclick="cancelPick()">Cancel</button></div>';
   var statusCls = 'status-' + aggregateIngredientStatus(cand.ingredients);
   return '' +
     '<div class="picked-detail-card ' + statusCls + '">' +
@@ -1327,9 +1394,9 @@ function renderPickedDetailCard(cand){
         '<div class="picked-detail-text">' + esc(cand.text) + (cand.meta ? ' <span class="card-meta">' + esc(cand.meta) + '</span>' : '') + '</div>' +
         '<button class="picked-detail-cancel" onclick="cancelPick()">Cancel</button>' +
       '</div>' +
-      (cand.recipeUrl ? '<a class="picked-detail-link" href="' + esc(cand.recipeUrl) + '" target="_blank" rel="noopener">View recipe &rarr;</a>' : '') +
+      (cand.recipeUrl ? '<a class="picked-detail-link" href="' + esc(cand.recipeUrl) + '" target="_blank" rel="noopener">View recipe &rarr;</a>' : '<div class="pool-empty" style="margin-top:4px;">No recipe link yet.</div>') +
       (cand.ingredients.length ? renderIngredientChips(cand.ingredients) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
-      (cand.steps && cand.steps.length ? '<ol class="picked-detail-steps">' + cand.steps.map(function(s){ return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' : '') +
+      (cand.steps && cand.steps.length ? '<ol class="picked-detail-steps">' + cand.steps.map(function(s){ return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' : '<div class="pool-empty" style="margin-top:4px;">No step-by-step yet.</div>') +
       '<div class="picked-detail-hint">Tap a day above to place it.</div>' +
     '</div>';
 }
@@ -1361,7 +1428,7 @@ function renderDayPlanner(){
   var drawer = '' +
     '<div class="pool-drawer">' +
       '<button class="pool-drawer-head" onclick="togglePoolDrawer()">' +
-        '<span>' + (poolTotal ? (poolTotal + ' unplaced — tap a card, then tap a day above') : 'Pools — nothing unplaced') + '</span>' +
+        '<span>' + (poolTotal ? (poolTotal + ' unplaced — drag a card onto a day above') : 'Pools — nothing unplaced') + '</span>' +
         '<span class="pool-drawer-chevron">' + (_poolDrawerOpen ? '&#9662;' : '&#9652;') + '</span>' +
       '</button>' +
       (_poolDrawerOpen ? ('<div class="pool-drawer-body">' + poolBody + '</div>') : '') +
@@ -1373,7 +1440,7 @@ function renderDayPlanner(){
   return '' +
     '<div style="padding-bottom:' + scrollPad + ';">' +
       '<div class="planner-segs">' + segsHtml + '</div>' +
-      '<div class="planner-hint">Tap a card to pick it up and see its recipe/ingredients, then tap a day above to place it there — a day can hold more than one. Tap a placed card to pick it back up and move it; the &times; sends it straight back to the pool. A card\'s left edge shows ingredient readiness: green = ready, blue = on the list, red = still need to buy.</div>' +
+      '<div class="planner-hint">Tap a card to see its recipe/ingredients. Drag a card onto a day to place it there — a day can hold more than one — or drag a placed card to move it; drop it off the calendar (or tap the &times;) to send it back to the pool. A card\'s left edge shows ingredient readiness: green = ready, blue = on the list, red = still need to buy.</div>' +
       banner +
       '<div class="planner-cols">' + headRow + dayRows + '</div>' +
     '</div>' +
@@ -1780,9 +1847,9 @@ function renderIngredientsRecipes(){
       var slotLabel = slotMulti ? (it.slot.charAt(0).toUpperCase()+it.slot.slice(1)+' — ') : '';
       return '<div class="candidate-card">' +
         '<div class="candidate-card-head"><div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div></div>' +
-        (c.recipeUrl ? '<a class="picked-detail-link" href="'+esc(c.recipeUrl)+'" target="_blank" rel="noopener">View recipe &rarr;</a>' : '') +
+        (c.recipeUrl ? '<a class="picked-detail-link" href="'+esc(c.recipeUrl)+'" target="_blank" rel="noopener">View recipe &rarr;</a>' : '<div class="pool-empty" style="margin-top:4px;">No recipe link yet.</div>') +
         (c.ingredients.length ? renderIngredientChips(c.ingredients) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
-        (c.steps && c.steps.length ? '<ol class="picked-detail-steps">' + c.steps.map(function(s){ return '<li>'+esc(s)+'</li>'; }).join('') + '</ol>' : '') +
+        (c.steps && c.steps.length ? '<ol class="picked-detail-steps">' + c.steps.map(function(s){ return '<li>'+esc(s)+'</li>'; }).join('') + '</ol>' : '<div class="pool-empty" style="margin-top:4px;">No step-by-step yet.</div>') +
       '</div>';
     }).join('');
     return '<div class="pool-track"><div class="pool-track-label">'+esc(tr.label)+'</div>'+cards+'</div>';
