@@ -153,7 +153,7 @@ A second view, toggled by the "Day Planner" button top-right (independent of the
   ```json
   "tracks": { "dinner": {
     "candidates": { "dinner": [
-      {"id":"cand-1","text":"Taco night","meta":"~500 cal","ingredients":[
+      {"id":"cand-1","text":"Taco night","meta":"~500 cal","recipeUrl":"https://example.com/taco-night","ingredients":[
         {"name":"ground beef","status":"on_hand"},
         {"name":"taco shells","status":"need_to_buy"},
         {"name":"lettuce","status":"on_list"}
@@ -167,6 +167,7 @@ A second view, toggled by the "Day Planner" button top-right (independent of the
 - **v11 (2026-12-22, Chris's request): `assignments[slot][day]` is an array, not a single candidate id** — a day can hold more than one card (e.g. several of Chris's personal lunches on one day). Pushing to it works the same as before: leave `assignments` empty (`[]` per day) and let Chris place things in the app. A track pushed before v11 with a single string per day, or Family Meals' old `main` slot, both read correctly via a fallback in `normalizeTrack()` — see the v11 SCHEMA_VERSION comment in `index.html`.
 - **Interaction is tap-to-pick-up / tap-to-place, not drag-and-drop** — deliberate, since this app is phone-first (see above) and native HTML5 drag doesn't work reliably on touch. Tap an unplaced pool card or a placed day card to "pick it up" (a banner shows what's held); tap a day to place it there, adding to whatever's already on that day. The small "×" on a placed card sends it straight back to the pool without picking anything up. (v11 dropped "tap an occupied day to swap" — with multiple cards per day, swap-with-what stops being well-defined, so placing always adds and removing is always the explicit "×".)
 - **Ingredient status is set upstream, never derived by this app.** `ingredients[].status` is one of `""`/`"on_hand"`/`"confirmed_purchase"`/`"need_to_buy"`/`"on_list"` (`confirmed_purchase` added 2026-12-22, same day as the Ingredients view below — Chris's call: bought but not yet put away is its own state, distinct from already on_hand), rendered as color-coded chips. The Recipe Picker procedure (vault's meal-plan-pipeline AGENTS.md) already cross-checks every verified ingredient against the pantry file and marks it on-hand vs. need-to-buy while researching — this just carries that existing judgment into the app instead of letting it evaporate into chat. Deliberately **not** computed here by string-matching an ingredient name against `pantry.items`/`wantList.items` — a naive match would be fragile ("chicken thighs" vs. pantry's "Chicken, boneless thighs, 1.5 lb") and would silently redo work already done correctly upstream.
+- **v12 (2026-12-22, Chris's request): tapping a card now shows a detail card, and a card's edge shows ingredient readiness at a glance.** Tapping a pool or placed card (same tap that picks it up) replaces the old one-line "Holding X" banner with `renderPickedDetailCard()` — the dish's text/meta, a "View recipe →" link when `candidates[].recipeUrl` is set (a plain pantry item like "oatmeal and peanut butter" just never sets it, so no link shows — never guessed), and its ingredient chips. Every card (pool, placed, and the detail card itself) also gets a left-border/background accent from `aggregateIngredientStatus()` — worst-status-wins over that candidate's `ingredients`: red "missing" if anything's `need_to_buy`, blue "pending" if anything's `on_list` (nothing missing outright), green "ready" only when every ingredient is `on_hand`/`confirmed_purchase`, else neutral "unknown" (no data, or a mix that includes an unset status — never guessed into "ready"). `recipeUrl` (string, optional, defaults `""`) is purely additive — a candidate pushed before v12 just renders with no link.
 
 ### Ingredient status view (added 2026-12-22, pulled out of Recipe Picker)
 
@@ -215,7 +216,7 @@ STATE = {
               sources:[{id,kind,url,storagePath,originalName,size,note,addedAt}] },   // items = curated ad; sources = raw upload/link — see "Ad Intake format"
   tracks:   {
     dinner:   { label /* "Family Meals" */, status, summary, detail, rows:[{heading,text,meta}],
-                candidates:{breakfast:[...], lunch:[...], dinner:[{id,text,meta,ingredients:[{name,status,note}]}]},
+                candidates:{breakfast:[...], lunch:[...], dinner:[{id,text,meta,recipeUrl,ingredients:[{name,status,note}]}]},
                 assignments:{breakfast:{Mon..Sun:[candidateId,...]}, lunch:{...}, dinner:{...}},
                 changeRequests:[{text,requestedAt,resolved,resolvedAt}], include, weeksAhead },
     lunch:    { ...same shape, slot key "main", assignments{Mon..Sun:[candidateId,...]}... },
