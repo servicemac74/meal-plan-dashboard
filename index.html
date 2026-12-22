@@ -203,6 +203,97 @@
     margin-top:14px; border:none; background:var(--accent); color:var(--accent-ink);
     border-radius:8px; padding:10px 20px; font-size:14px; font-weight:600; cursor:pointer;
   }
+
+  /* ---- Day Planner (v10) ---- */
+  .gear-btn.on{background:var(--accent); color:var(--accent-ink); border-color:var(--accent);}
+  .planner-segs{display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;}
+  .seg-btn{
+    flex:1 1 0; border:1px solid var(--line); background:var(--paper); color:var(--muted);
+    border-radius:8px; padding:7px 0; font-size:12px; font-weight:700; cursor:pointer; font-family:inherit;
+    min-width:64px;
+  }
+  .seg-btn.on{background:var(--accent); color:var(--accent-ink); border-color:var(--accent);}
+  .planner-hint{font-size:11.5px; color:var(--muted); line-height:1.4; margin-bottom:12px;}
+  .planner-cols{display:grid; gap:10px; margin-bottom:16px;}
+  .planner-col{display:flex; flex-direction:column; gap:6px; min-width:0;}
+  .planner-col-head{font-size:12px; font-weight:700; color:var(--accent); text-align:center; padding-bottom:2px;}
+  .planner-day-row{display:grid; gap:10px; align-items:stretch;}
+  .planner-day-label{font-size:11px; font-weight:700; color:var(--muted2); display:flex; align-items:center; padding-left:2px;}
+  .day-slot{
+    border:1.5px dashed var(--line); border-radius:10px; background:var(--paper);
+    padding:6px; min-height:46px; display:flex; flex-direction:column; gap:4px; cursor:pointer;
+  }
+  .day-slot.empty{justify-content:center; align-items:center;}
+  .day-slot.empty .day-slot-empty-label{font-size:10.5px; color:var(--muted2); font-style:italic;}
+  .day-slot.droptarget{border-color:var(--accent); background:var(--approved-bg);}
+  .day-slot.subslot{margin-bottom:3px;}
+  .card{
+    border:1px solid var(--line); border-radius:8px; background:var(--paper);
+    padding:6px 8px; font-size:12px; line-height:1.3; cursor:pointer; user-select:none;
+    -webkit-user-select:none; touch-action:none;
+  }
+  .card .card-text{color:#3A3630;}
+  .card .card-meta{font-size:10px; color:var(--muted2); margin-top:1px;}
+  .card.picked{border-color:var(--accent); background:var(--approved-bg); box-shadow:0 0 0 2px var(--accent) inset;}
+  .card.dragging{position:fixed; z-index:60; pointer-events:none; opacity:.92; box-shadow:0 8px 20px rgba(0,0,0,.25); width:var(--drag-w, auto);}
+  .placed-card-wrap{display:flex; align-items:center; gap:4px;}
+  .placed-card-wrap .card{flex:1 1 auto;}
+  .unassign-btn{
+    flex:none; border:none; background:none; color:var(--muted2); font-size:14px; cursor:pointer;
+    padding:2px 4px; line-height:1;
+  }
+  .pool-section{margin-top:4px;}
+  .pool-label{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--am); margin:10px 0 6px;}
+  .pool-cards{display:flex; flex-wrap:wrap; gap:6px;}
+  .pool-empty{font-size:11.5px; color:var(--muted2); font-style:italic;}
+  /* Fixed to the viewport bottom (not sticky — see render comment), centered
+     to match <main>'s own max-width column, so the pool sits right next to
+     the calendar instead of a long scroll below it (Chris's feedback,
+     2026-12-22). */
+  .pool-drawer{
+    position:fixed; left:0; right:0; bottom:0; margin:0 auto; width:100%; max-width:640px;
+    z-index:8; background:var(--paper); border-top:1px solid var(--line);
+    border-radius:14px 14px 0 0; box-shadow:0 -6px 18px rgba(0,0,0,.14);
+    display:flex; flex-direction:column;
+  }
+  .pool-drawer-head{
+    display:flex; align-items:center; justify-content:space-between; width:100%;
+    border:none; background:none; padding:11px 16px; font-size:12.5px; font-weight:700;
+    color:var(--ink); cursor:pointer; font-family:inherit;
+  }
+  .pool-drawer-chevron{color:var(--muted2); font-size:11px; flex:none; margin-left:8px;}
+  .pool-drawer-body{max-height:36vh; overflow-y:auto; padding:0 14px 14px; border-top:1px solid var(--line);}
+  .pool-track{margin-top:10px;}
+  .pool-track:first-child{margin-top:4px;}
+  .pool-track-label{font-size:12.5px; font-weight:700;}
+  .planner-picked-banner{
+    position:sticky; top:0; z-index:4; background:var(--proposed-bg); color:var(--proposed-fg);
+    border-radius:8px; padding:8px 10px; font-size:12px; font-weight:600; margin-bottom:10px;
+    display:flex; justify-content:space-between; align-items:center; gap:8px;
+  }
+  .planner-picked-banner button{border:none; background:none; color:inherit; font-weight:700; font-size:12px; cursor:pointer;}
+
+  .ingredient-chips{display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;}
+  .ingredient-chip{
+    font-size:10.5px; padding:3px 8px; border-radius:999px; border:1px solid var(--line);
+    background:var(--paper); color:var(--muted);
+  }
+  .ingredient-chip.on_hand{background:var(--approved-bg); color:var(--approved-fg); border-color:var(--approved-fg);}
+  .ingredient-chip.need_to_buy{background:var(--needs-bg); color:var(--needs-fg); border-color:var(--needs-fg);}
+  .ingredient-chip.on_list{background:var(--proposed-bg); color:var(--proposed-fg); border-color:var(--proposed-fg);}
+  .candidate-card{
+    border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:#FBFAF7;
+  }
+  .candidate-card-head{display:flex; justify-content:space-between; gap:8px; align-items:baseline;}
+  .candidate-day-badge{font-size:10px; font-weight:700; color:var(--accent); white-space:nowrap;}
+  .candidate-day-badge.unplaced{color:var(--muted2); font-weight:600;}
+
+  @media (min-width:520px){
+    .planner-day-row{grid-template-columns:52px repeat(var(--cols,1), 1fr);}
+  }
+  @media (max-width:519px){
+    .planner-day-row{grid-template-columns:40px repeat(var(--cols,1), 1fr); gap:6px;}
+  }
 </style>
 </head>
 <body>
@@ -218,7 +309,10 @@
       </div>
       <div class="sub" id="weekSub">&nbsp;</div>
     </div>
-    <button class="gear-btn" onclick="toggleSettings()" title="Load a new week / view history">&#9881;</button>
+    <div style="display:flex; gap:6px; flex:none;">
+      <button class="gear-btn" id="dayPlannerBtn" onclick="toggleViewMode()" title="Plan which days this week's meals fall on">Day Planner</button>
+      <button class="gear-btn" onclick="toggleSettings()" title="Load a new week / view history">&#9881;</button>
+    </div>
   </div>
   <div class="sync" id="syncBadge" data-state="offline">
     <span class="dot"></span><span id="syncLabel">offline</span>
@@ -226,6 +320,9 @@
 </header>
 
 <main>
+  <div id="dayPlannerRoot" style="display:none;"></div>
+
+  <div id="phaseModeRoot">
   <div class="phase-row" id="phaseRow"></div>
   <div class="phase-name" id="phaseName"></div>
   <div class="phase-readiness" id="phaseReadiness"></div>
@@ -268,6 +365,7 @@
     <h2>Past weeks</h2>
     <div id="historyRoot"></div>
   </div>
+  </div>
 </main>
 
 <!-- Firebase SDK (compat) -->
@@ -306,11 +404,35 @@
 //             never writes" rule as everywhere else.
 //   tracks:   { dinner|lunch|personal: { label, status (proposed|approved|needs),
 //              summary, detail, rows:[{heading,text,meta}], changeRequests:
-//              [{text,requestedAt,resolved,resolvedAt}], include, weeksAhead } }
+//              [{text,requestedAt,resolved,resolvedAt}], include, weeksAhead,
+//              candidates, assignments } }
 //             — changeRequests is an append-only "Needs changes" log (replaced
 //             a single overwritable note in v8) so Chris can tell whether a
 //             specific request was actually read and acted on, not just see
-//             whatever note happened to survive the last paste.
+//             whatever note happened to survive the last paste. `rows` stays
+//             exactly as before (a flat day-by-day legacy display list) —
+//             kept for backward compat with old pushes/history, and still
+//             what renders if a track has no `candidates` yet.
+//   candidates/assignments (added v10, 2026-12-22, Day Planner): the model
+//             behind the Day Planner view. `candidates` is keyed by SLOT_KEYS[id]
+//             ("main" for dinner/lunch, "breakfast"/"lunch" for personal) —
+//             each slot an array of {id, text, meta, ingredients:[{name,
+//             status, note}]}, the week's researched dish options, whether or
+//             not they've been placed on a day yet. `assignments` is the same
+//             slot keys, each a {Mon..Sun: candidateId|""} map saying which
+//             candidate (if any) is placed on that day. A candidate not
+//             referenced by any day in `assignments` is "in the pool" —
+//             unplaced, shown for dragging/tapping onto a day. Nothing here
+//             duplicates `rows`; a future pipeline push populates
+//             `candidates` instead of `rows` once this is in use, and
+//             Chris does the day-placement himself in the app (this is a
+//             review/organize action, not content generation — see AGENTS.md
+//             invariant 1). `ingredients[].status` is one of ""/"on_hand"/
+//             "need_to_buy"/"on_list" — set upstream by whichever session
+//             researched the recipe (it already cross-checks the pantry file
+//             per the vault spec's Recipe Picker procedure), not computed by
+//             this app via string-matching. See README.md's Day Planner /
+//             ingredient-status sections.
 //   cartBuild: { listBuilt, cartPopulated, note } — Cart Build + Prep Plan
 //             checkpoint flags, same glance-able-summary pattern as
 //             orderPickup; the Kroger cart's actual contents stay external.
@@ -350,6 +472,14 @@
 
 var PHASE_NAMES = ["Pantry Check", "Ad Intake", "Item Picker", "Recipe Picker", "Meal Visualizers", "Cart Build + Prep Plan", "Order & Pickup / Follow-Up"];
 var TRACK_IDS = ["dinner", "lunch", "personal"];
+// Day Planner (v10): which slots each track places on the 7-day grid.
+// Dinner and Kids' Lunch place one dish a day ("main"); Personal places two
+// independent dishes a day (breakfast and lunch), each with its own pool —
+// Chris's call, 2026-12-22, since his existing rows already combine
+// "B: ... · L: ..." as one text string and he wants those planned/swapped
+// independently.
+var SLOT_KEYS = { dinner: ["main"], lunch: ["main"], personal: ["breakfast", "lunch"] };
+var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // v1: week + tracks + history. v2 (2026-11-30): added STATE.pantry (the raw
 // Pantry Check inventory + candidate recipes) — older saved data has no
 // pantry field, so normalizeState()/normalizePantry() default it to an
@@ -395,7 +525,15 @@ var TRACK_IDS = ["dinner", "lunch", "personal"];
 // to Firebase Storage under ad-intake/ (see FB.uploadAdIntakeFile); a link
 // is stored as-is. Purely additive — old adIntake data with no `sources`
 // defaults to an empty array via normalizeAdIntake().
-var SCHEMA_VERSION = 9;
+// v10 (2026-12-22): added tracks.<id>.candidates / tracks.<id>.assignments
+// (the Day Planner's pool + 7-day grid, see SLOT_KEYS/DAY_KEYS above and the
+// DATA MODEL comment) and each candidate's ingredients[].status (on_hand/
+// need_to_buy/on_list), rendered as chips on the Recipe Picker view. Purely
+// additive — normalizeTrack() now takes a third `id` argument to know which
+// slot keys apply, and old tracks with no `candidates` default to an empty
+// per-slot array/assignment map and keep rendering from `rows` exactly as
+// before.
+var SCHEMA_VERSION = 10;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -562,7 +700,32 @@ function _fbArr(val){
 // with a non-empty `note` and no `changeRequests` seeds one unresolved entry
 // from it, so nothing already typed (e.g. Week 49 dinner's Saturday note) is
 // silently dropped.
-function normalizeTrack(t, fallbackLabel){
+// Ingredient status is set upstream (whichever session researched the
+// recipe and cross-checked it against the pantry — AGENTS.md's Recipe
+// Picker procedure already does this) — this app only renders it, never
+// derives it by string-matching an ingredient name against pantry/want-list
+// text itself. See the DATA MODEL comment's v10 note for why.
+function normalizeIngredient(i){
+  if(typeof i === "string") return { name: i, status: "", note: "" };
+  i = i || {};
+  var status = (i.status === "on_hand" || i.status === "need_to_buy" || i.status === "on_list") ? i.status : "";
+  return { name: String(i.name || ""), status: status, note: String(i.note || "") };
+}
+function normalizeCandidate(c){
+  c = c || {};
+  return {
+    id: String(c.id || uid("cand")),
+    text: String(c.text || ""),
+    meta: String(c.meta || ""),
+    ingredients: _fbArr(c.ingredients).map(normalizeIngredient)
+  };
+}
+function emptyAssignments(){
+  var o = {};
+  DAY_KEYS.forEach(function(d){ o[d] = ""; });
+  return o;
+}
+function normalizeTrack(t, fallbackLabel, id){
   t = t || {};
   var changeRequests = (t.changeRequests !== undefined)
     ? _fbArr(t.changeRequests).map(function(c){
@@ -574,12 +737,23 @@ function normalizeTrack(t, fallbackLabel){
         };
       })
     : (t.note ? [{ text: String(t.note), requestedAt: "", resolved: false, resolvedAt: "" }] : []);
+  var slots = SLOT_KEYS[id] || ["main"];
+  var candidates = {}, assignments = {};
+  slots.forEach(function(slot){
+    candidates[slot] = _fbArr((t.candidates || {})[slot]).map(normalizeCandidate);
+    var incomingA = (t.assignments || {})[slot] || {};
+    var a = emptyAssignments();
+    DAY_KEYS.forEach(function(d){ if(incomingA[d]) a[d] = String(incomingA[d]); });
+    assignments[slot] = a;
+  });
   return {
     label: t.label || fallbackLabel,
     status: (t.status === "approved" || t.status === "needs") ? t.status : "proposed",
     summary: String(t.summary || ""),
     detail: String(t.detail || ""),
     rows: _fbArr(t.rows).map(function(r){ return {heading:String(r.heading||""), text:String(r.text||""), meta:String(r.meta||"")}; }),
+    candidates: candidates,
+    assignments: assignments,
     changeRequests: changeRequests,
     include: t.include !== false,
     weeksAhead: (typeof t.weeksAhead === "number" && t.weeksAhead >= 1) ? Math.min(4, t.weeksAhead) : 1
@@ -689,7 +863,7 @@ function normalizeWeekMeta(w, seed){
 function normalizeWeekEntry(w, seed){
   w = w || {};
   var tracks = {};
-  TRACK_IDS.forEach(function(id){ tracks[id] = normalizeTrack((w.tracks || {})[id], seed.tracks[id].label); });
+  TRACK_IDS.forEach(function(id){ tracks[id] = normalizeTrack((w.tracks || {})[id], seed.tracks[id].label, id); });
   return {
     week: normalizeWeekMeta(w.week, seed.week),
     pantry: normalizePantry(w.pantry),
@@ -751,6 +925,12 @@ STATE = loadLocal() || normalizeState(defaultState());
 var _expanded = { dinner: true, lunch: false, personal: false };
 var _settingsOpen = false;
 
+// Day Planner display state — never synced, resets to defaults on reload.
+var _viewMode = "phases"; // "phases" | "planner"
+var _plannerFilter = "all"; // "all" | "dinner" | "lunch" | "personal"
+var _picked = null; // {trackId, slot, candidateId} — the card currently "picked up" for tap-to-place
+var _poolDrawerOpen = true; // Day Planner's pool drawer (see render note below) — collapsible, open by default
+
 // ============================================================================
 // MULTI-WEEK TABLE — STATE.weeks/currentWeekId bookkeeping. See the DATA
 // MODEL comment above. `syncActiveIntoWeeksTable` keeps the CURRENT slot's
@@ -790,7 +970,7 @@ function blankFlatForWeek(weekMeta){
   STATE.orderPickup = { orderPlacedAt: "", pickupDate: "", pickupVerifiedAt: "", followUpNeeded: false, note: "" };
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
-    STATE.tracks[id] = normalizeTrack({label:label}, label);
+    STATE.tracks[id] = normalizeTrack({label:label}, label, id);
     STATE.tracks[id].summary = "Awaiting this track's next run.";
   });
 }
@@ -800,6 +980,7 @@ function blankFlatForWeek(weekMeta){
 // whatever already happens to be filed in STATE.weeks. Arrows never
 // disable; a never-visited week is synthesized blank on arrival.
 function goToWeek(delta){
+  _picked = null; // a held Day Planner card belongs to the week being left — don't carry a stale candidate id into the new one
   syncActiveIntoWeeksTable(); // save what's on screen before leaving it
   var targetMeta = computeAdjacentWeek(STATE.week, delta);
   var targetId = computeWeekId(targetMeta);
@@ -833,7 +1014,17 @@ function weekIsEmpty(){
 // ============================================================================
 function render(){
   document.getElementById('weekTitle').textContent = STATE.week.label;
-  document.getElementById('weekSub').textContent = STATE.week.dateRange + " · review, flag, and set next run here";
+  document.getElementById('weekSub').textContent = STATE.week.dateRange + (_viewMode === "planner" ? " · plan which day each dish falls on" : " · review, flag, and set next run here");
+  document.getElementById('dayPlannerBtn').classList.toggle('on', _viewMode === "planner");
+
+  if(_viewMode === "planner"){
+    document.getElementById('phaseModeRoot').style.display = 'none';
+    document.getElementById('dayPlannerRoot').style.display = '';
+    document.getElementById('dayPlannerRoot').innerHTML = renderDayPlanner();
+    return;
+  }
+  document.getElementById('phaseModeRoot').style.display = '';
+  document.getElementById('dayPlannerRoot').style.display = 'none';
 
   var idx = STATE.week.phaseIndex;
   var phaseHtml = PHASE_NAMES.map(function(name, i){
@@ -860,6 +1051,179 @@ function render(){
     : '';
 
   document.getElementById('historyRoot').innerHTML = renderHistory();
+}
+
+// ============================================================================
+// DAY PLANNER (v10, added 2026-12-22) — plan which day each of this week's
+// already-researched dishes falls on. This never invents a dish: it only
+// moves candidates (pushed by the pipeline into tracks.<id>.candidates)
+// onto/around tracks.<id>.assignments' 7-day grid — a review/organize
+// action, same "reviews, never writes content" rule as the rest of this app
+// (AGENTS.md invariant 1). Reachable from the header button regardless of
+// phaseIndex, with the week switcher still active, so Chris can plan ahead
+// without leaving the current phase screen.
+//
+// Interaction model: tap-to-pick-up / tap-to-place, not HTML5 drag-and-drop
+// — this app is phone-first (README) and native drag doesn't work reliably
+// on touch. Tapping an unplaced pool card or a placed day card "picks it
+// up" (highlighted + a banner); tapping an empty day places it there;
+// tapping an already-occupied day swaps the two. The small "x" on a placed
+// card sends it straight back to the pool without picking anything up.
+//
+// Pool layout (changed 2026-12-22, Chris's feedback): the pool used to sit
+// in normal document flow below the whole 7-day grid, which on a 7-row
+// calendar meant scrolling all the way down to grab a card, then back up to
+// its target day, repeatedly. `.pool-drawer` is `position:fixed` to the
+// viewport bottom instead (not `sticky` — sticky only pins once you scroll
+// down to it, it isn't visible from the top of the page) so the pool is
+// always on screen next to the calendar, collapsible via its header to
+// reclaim space when not needed. `renderDayPlanner()`'s own wrapper reserves
+// bottom padding so the fixed drawer never covers Sunday's row.
+// ============================================================================
+function toggleViewMode(){
+  _viewMode = (_viewMode === "planner") ? "phases" : "planner";
+  _picked = null;
+  render();
+}
+function setPlannerFilter(f){ _plannerFilter = f; _picked = null; render(); }
+function togglePoolDrawer(){ _poolDrawerOpen = !_poolDrawerOpen; render(); }
+
+function findCandidate(trackId, slot, candId){
+  var list = (STATE.tracks[trackId].candidates[slot]) || [];
+  for(var i=0; i<list.length; i++){ if(list[i].id === candId) return list[i]; }
+  return null;
+}
+function pickUpFromPool(trackId, slot, candId){
+  _picked = { trackId: trackId, slot: slot, candidateId: candId, originDay: null };
+  render();
+}
+function pickUpFromDay(trackId, slot, day){
+  var candId = STATE.tracks[trackId].assignments[slot][day];
+  if(!candId) return; // tapping an empty day with nothing picked up is a no-op
+  _picked = { trackId: trackId, slot: slot, candidateId: candId, originDay: day };
+  render();
+}
+function cancelPick(){ _picked = null; render(); }
+function unassignDay(trackId, slot, day, evt){
+  if(evt){ evt.stopPropagation(); }
+  STATE.tracks[trackId].assignments[slot][day] = "";
+  if(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day) _picked = null;
+  persist();
+}
+// Tapping a day cell: nothing held -> pick up whatever's already there (or
+// no-op if empty). Something held -> place it here; if it came from another
+// day (not the pool), that day gets whatever this one had (a move, or a
+// swap if this one wasn't empty) rather than duplicating the card.
+function placeOnDay(trackId, slot, day){
+  if(!_picked){ pickUpFromDay(trackId, slot, day); return; }
+  if(_picked.trackId !== trackId || _picked.slot !== slot) return; // shouldn't happen — cells only call this for their own track/slot
+  var a = STATE.tracks[trackId].assignments[slot];
+  var existing = a[day];
+  a[day] = _picked.candidateId;
+  if(_picked.originDay) a[_picked.originDay] = existing;
+  _picked = null;
+  persist();
+}
+
+function renderDaySlot(trackId, slot, day, isSub){
+  var candId = STATE.tracks[trackId].assignments[slot][day];
+  var cand = candId ? findCandidate(trackId, slot, candId) : null;
+  var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && _picked.originDay === day && cand && _picked.candidateId === cand.id);
+  var isDropTarget = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && !isThisPicked);
+  var cls = 'day-slot' + (isSub ? ' subslot' : '') + (!cand ? ' empty' : '') + (isDropTarget ? ' droptarget' : '');
+  var inner;
+  if(cand){
+    var slotTag = isSub ? ('<b>' + esc(slot.charAt(0).toUpperCase() + slot.slice(1)) + ':</b> ') : '';
+    inner = '<div class="placed-card-wrap">' +
+      '<div class="card' + (isThisPicked ? ' picked' : '') + '">' +
+        '<div class="card-text">' + slotTag + esc(cand.text) + '</div>' +
+        (cand.meta ? '<div class="card-meta">' + esc(cand.meta) + '</div>' : '') +
+      '</div>' +
+      '<button class="unassign-btn" title="Send back to pool" onclick="unassignDay(\'' + trackId + '\',\'' + slot + '\',\'' + day + '\',event)">&times;</button>' +
+    '</div>';
+  } else {
+    inner = '<div class="day-slot-empty-label">' + (isSub ? esc(slot.charAt(0).toUpperCase() + slot.slice(1)) : '&mdash;') + '</div>';
+  }
+  return '<div class="' + cls + '" onclick="placeOnDay(\'' + trackId + '\',\'' + slot + '\',\'' + day + '\')">' + inner + '</div>';
+}
+function renderPlannerCell(trackId, day){
+  var slots = SLOT_KEYS[trackId];
+  return '<div>' + slots.map(function(slot){ return renderDaySlot(trackId, slot, day, slots.length > 1); }).join('') + '</div>';
+}
+// Returns {html, count} for one track's pool(s) — count is how many
+// candidates are still unplaced, used for the drawer's collapsed badge.
+function unplacedFor(trackId, slot){
+  var assigned = STATE.tracks[trackId].assignments[slot];
+  var assignedIds = DAY_KEYS.map(function(d){ return assigned[d]; }).filter(Boolean);
+  var all = STATE.tracks[trackId].candidates[slot] || [];
+  return all.filter(function(c){ return assignedIds.indexOf(c.id) === -1; });
+}
+function renderPlannerPool(trackId){
+  var slots = SLOT_KEYS[trackId];
+  var label = STATE.tracks[trackId].label;
+  var count = 0;
+  var body = slots.map(function(slot){
+    var all = STATE.tracks[trackId].candidates[slot] || [];
+    var pool = unplacedFor(trackId, slot);
+    count += pool.length;
+    var slotLabel = slots.length > 1 ? (slot.charAt(0).toUpperCase() + slot.slice(1) + ' pool') : 'Pool';
+    var cardsHtml = pool.map(function(c){
+      var isThisPicked = !!(_picked && _picked.trackId === trackId && _picked.slot === slot && !_picked.originDay && _picked.candidateId === c.id);
+      return '<div class="card' + (isThisPicked ? ' picked' : '') + '" onclick="pickUpFromPool(\'' + trackId + '\',\'' + slot + '\',\'' + c.id + '\')">' +
+        '<div class="card-text">' + esc(c.text) + '</div>' +
+        (c.meta ? '<div class="card-meta">' + esc(c.meta) + '</div>' : '') +
+      '</div>';
+    }).join('');
+    if(!pool.length) cardsHtml = '<div class="pool-empty">' + (all.length ? "All placed." : "Nothing pushed yet.") + '</div>';
+    return '<div class="pool-section"><div class="pool-label">' + esc(slotLabel) + '</div><div class="pool-cards">' + cardsHtml + '</div></div>';
+  }).join('');
+  return { html: '<div class="pool-track"><div class="pool-track-label">' + esc(label) + '</div>' + body + '</div>', count: count };
+}
+function renderDayPlanner(){
+  var filters = [["all","All three"], ["dinner","Dinner"], ["personal","Personal"], ["lunch","Kids' Lunch"]];
+  var segsHtml = filters.map(function(f){
+    return '<button class="seg-btn' + (_plannerFilter === f[0] ? ' on' : '') + '" onclick="setPlannerFilter(\'' + f[0] + '\')">' + esc(f[1]) + '</button>';
+  }).join('');
+  var trackIds = (_plannerFilter === "all") ? TRACK_IDS : [_plannerFilter];
+  var cols = trackIds.length;
+
+  var banner = '';
+  if(_picked){
+    var pc = findCandidate(_picked.trackId, _picked.slot, _picked.candidateId);
+    banner = '<div class="planner-picked-banner"><span>Holding &ldquo;' + esc(pc ? pc.text : '') + '&rdquo; &mdash; tap a day to place it.</span><button onclick="cancelPick()">Cancel</button></div>';
+  }
+
+  var headRow = '<div class="planner-day-row" style="--cols:' + cols + ';"><div></div>' +
+    trackIds.map(function(id){ return '<div class="planner-col-head">' + esc(STATE.tracks[id].label) + '</div>'; }).join('') +
+  '</div>';
+  var dayRows = DAY_KEYS.map(function(day){
+    var cells = trackIds.map(function(id){ return renderPlannerCell(id, day); }).join('');
+    return '<div class="planner-day-row" style="--cols:' + cols + ';"><div class="planner-day-label">' + day + '</div>' + cells + '</div>';
+  }).join('');
+
+  var pools = trackIds.map(renderPlannerPool);
+  var poolTotal = pools.reduce(function(sum, p){ return sum + p.count; }, 0);
+  var poolBody = pools.map(function(p){ return p.html; }).join('');
+  var drawer = '' +
+    '<div class="pool-drawer">' +
+      '<button class="pool-drawer-head" onclick="togglePoolDrawer()">' +
+        '<span>' + (poolTotal ? (poolTotal + ' unplaced — tap a card, then tap a day above') : 'Pools — nothing unplaced') + '</span>' +
+        '<span class="pool-drawer-chevron">' + (_poolDrawerOpen ? '&#9662;' : '&#9652;') + '</span>' +
+      '</button>' +
+      (_poolDrawerOpen ? ('<div class="pool-drawer-body">' + poolBody + '</div>') : '') +
+    '</div>';
+  // Reserve room under the fixed-position drawer so it never covers Sunday's
+  // row — a rough match for the drawer's own rendered height in each state.
+  var scrollPad = _poolDrawerOpen ? '42vh' : '48px';
+
+  return '' +
+    '<div style="padding-bottom:' + scrollPad + ';">' +
+      '<div class="planner-segs">' + segsHtml + '</div>' +
+      '<div class="planner-hint">Tap a card in the pool below to pick it up, then tap a day above to place it there (tap an occupied day to swap). The &times; on a placed card sends it straight back to the pool.</div>' +
+      banner +
+      '<div class="planner-cols">' + headRow + dayRows + '</div>' +
+    '</div>' +
+    drawer;
 }
 
 // Phase-aware import guidance (added 2026-12-03, at Chris's request): the
@@ -1205,6 +1569,50 @@ function removeAdIntakeSource(id){
   persist();
 }
 
+// Reverse lookup: which day (if any) a candidate is currently placed on —
+// used only for display (the day badge on each candidate card below); the
+// Day Planner's assignments map stays the one source of truth.
+function assignedDayFor(trackId, slot, candId){
+  var a = STATE.tracks[trackId].assignments[slot];
+  for(var i=0; i<DAY_KEYS.length; i++){ if(a[DAY_KEYS[i]] === candId) return DAY_KEYS[i]; }
+  return null;
+}
+var INGREDIENT_STATUS_LABEL = { on_hand: "on hand", need_to_buy: "need to buy", on_list: "on grocery list", "": "status unknown" };
+// Ingredient chips (v10) — status is set upstream by whichever session
+// researched the recipe, not derived here by string-matching (see the DATA
+// MODEL comment's v10 note). This only renders what's already on the
+// candidate; an empty/unset status just reads "status unknown" rather than
+// guessing.
+function renderIngredientChips(ingredients){
+  if(!ingredients.length) return '';
+  return '<div class="ingredient-chips">' + ingredients.map(function(i){
+    return '<span class="ingredient-chip ' + (i.status||'') + '" title="' + esc(INGREDIENT_STATUS_LABEL[i.status] || i.status) + (i.note ? ' — '+esc(i.note) : '') + '">' + esc(i.name) + '</span>';
+  }).join('') + '</div>';
+}
+function renderCandidatesBlock(id){
+  var t = STATE.tracks[id];
+  var slots = SLOT_KEYS[id];
+  var any = slots.some(function(slot){ return (t.candidates[slot]||[]).length; });
+  if(!any) return '';
+  var body = slots.map(function(slot){
+    var list = t.candidates[slot] || [];
+    if(!list.length) return '';
+    var slotLabel = slots.length > 1 ? (slot.charAt(0).toUpperCase()+slot.slice(1)+' — ') : '';
+    return list.map(function(c){
+      var day = assignedDayFor(id, slot, c.id);
+      return '<div class="candidate-card">' +
+        '<div class="candidate-card-head">' +
+          '<div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div>' +
+          '<div class="candidate-day-badge'+(day?'':' unplaced')+'">'+(day?day:'Unplaced')+'</div>' +
+        '</div>' +
+        renderIngredientChips(c.ingredients) +
+      '</div>';
+    }).join('');
+  }).join('');
+  return '<div class="candidates-block">' + body + '</div>' +
+    '<div class="pool-empty" style="margin-top:6px;">Day shown is from the Day Planner (top-right) — place or move dishes there, not here.</div>';
+}
+
 function renderTrackCard(id){
   var t = STATE.tracks[id];
   var expanded = !!_expanded[id];
@@ -1215,6 +1623,7 @@ function renderTrackCard(id){
     '</div>';
   }).join('');
   var unit = id === "lunch" ? " items" : " meals";
+  var candidatesHtml = renderCandidatesBlock(id);
 
   return '' +
   '<div class="track-card">' +
@@ -1223,13 +1632,13 @@ function renderTrackCard(id){
       '<div class="status-pill '+t.status+'">'+ (t.status==="approved"?"Approved":t.status==="needs"?"Needs changes":"Proposed") +'</div>' +
     '</div>' +
     '<div class="track-summary">'+esc(t.summary)+'</div>' +
-    (t.rows.length ? (
+    (candidatesHtml ? candidatesHtml : (t.rows.length ? (
       '<button class="expand-btn" onclick="toggleExpand(\''+id+'\')">' +
         '<span>'+(expanded ? "Hide meals" : ("View all "+t.rows.length+unit))+'</span>' +
         '<span style="font-size:10px;">'+(expanded?"&#9652;":"&#9662;")+'</span>' +
       '</button>' +
       (expanded ? '<div class="track-rows">'+rowsHtml+'</div>' : '')
-    ) : '') +
+    ) : '')) +
     '<div class="track-detail">'+esc(t.detail)+'</div>' +
     '<div class="track-actions">' +
       '<button class="chip-btn approve'+(t.status==="approved"?" on":"")+'" onclick="setTrackStatus(\''+id+'\',\'approved\')">Approve</button>' +
@@ -1351,6 +1760,7 @@ function setImportStatus(msg, ok){
 // prompt-driven pipeline (which produces this JSON in chat) and the
 // dashboard — see README.md "Feeding a new week in".
 function importWeek(){
+  _picked = null; // whatever was held may no longer exist once new track data lands
   var raw = document.getElementById('importBox').value.trim();
   if(!raw){ setImportStatus('Paste a week\'s JSON first.', false); return; }
   var data;
@@ -1396,7 +1806,7 @@ function importWeek(){
     var incoming = data.tracks && data.tracks[id];
     if(!incoming) return;
     var label = STATE.tracks[id].label;
-    STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", changeRequests: [], include: true, weeksAhead: 1}), label);
+    STATE.tracks[id] = normalizeTrack(Object.assign({label: label}, incoming, {status: "proposed", changeRequests: [], include: true, weeksAhead: 1}), label, id);
     loaded.push(id);
   });
   if(!loaded.length){ setImportStatus('Nothing recognized (expected "pantry", "wantList", "adIntake", "cartBuild", "mealVisualizers", "orderPickup", and/or "dinner"/"lunch"/"personal" under "tracks").', false); return; }
@@ -1409,7 +1819,7 @@ function copyStateJson(){
   var payload = { week: STATE.week, pantry: STATE.pantry, wantList: STATE.wantList, adIntake: STATE.adIntake, cartBuild: STATE.cartBuild, mealVisualizers: STATE.mealVisualizers, orderPickup: STATE.orderPickup, tracks: {} };
   TRACK_IDS.forEach(function(id){
     var t = STATE.tracks[id];
-    payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows };
+    payload.tracks[id] = { summary: t.summary, detail: t.detail, rows: t.rows, candidates: t.candidates, assignments: t.assignments };
   });
   var text = JSON.stringify(payload, null, 2);
   if(navigator.clipboard && navigator.clipboard.writeText){
@@ -1509,6 +1919,7 @@ function copyWantListText(){
 // list inputs without re-pasting them each time — the two buttons below are
 // the only difference between a full reset and a tracks-only reset.
 function resetWeek(keepInputs){
+  _picked = null; // whatever was held doesn't survive a reset
   var verb = keepInputs ? 'Clear the tracks (keeping the pantry and want-list data) and start fresh?' : 'Clear everything, including the pantry and want-list data, and start fresh?';
   if(!confirm(verb)) return;
   var snapshot = {
@@ -1547,7 +1958,7 @@ function resetWeek(keepInputs){
   }
   TRACK_IDS.forEach(function(id){
     var label = STATE.tracks[id].label;
-    STATE.tracks[id] = normalizeTrack({label:label}, label);
+    STATE.tracks[id] = normalizeTrack({label:label}, label, id);
     STATE.tracks[id].rows = [];
     STATE.tracks[id].summary = "Awaiting this track's next run.";
   });
@@ -1657,6 +2068,7 @@ var FB = (function(){
   // device just agreed on) before adopting the remote's active week.
   function _applyPayload(result){
     if(!result) return;
+    _picked = null; // a remote write can replace/renumber candidates out from under a local pick-up in progress
     var incoming = normalizeState(result);
     var incomingId = incoming.currentWeekId;
     var localWeeks = STATE.weeks || {};
