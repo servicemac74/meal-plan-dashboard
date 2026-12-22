@@ -299,6 +299,8 @@
   .picked-detail-link{display:inline-block; font-size:12px; font-weight:700; color:var(--accent); margin:4px 0; text-decoration:none;}
   .picked-detail-link:hover{text-decoration:underline;}
   .picked-detail-hint{font-size:11px; color:var(--muted2); margin-top:6px;}
+  .picked-detail-steps{margin:6px 0 0; padding-left:18px; font-size:12px; line-height:1.5; color:#3A3630;}
+  .picked-detail-steps li{margin-bottom:3px;}
 
   .ingredient-chips{display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;}
   .ingredient-chip{
@@ -450,6 +452,8 @@
 //             "breakfast"/"lunch" for Personal) — each slot an array of {id,
 //             text, meta, recipeUrl (added v12, optional — link to the source
 //             recipe, omitted for a plain pantry item with no real recipe),
+//             steps (added v13, optional array of strings — a short
+//             simplified step-by-step, not the full recipe),
 //             ingredients:[{name, status, note}]}, the week's
 //             researched dish options, whether or not they've been placed on
 //             a day yet. `assignments` is the same slot keys, each a
@@ -595,7 +599,15 @@ var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // butter") just omits it — the detail card only shows a link when the field
 // is non-empty, never a guessed or fabricated one. Purely additive; old
 // candidates with no `recipeUrl` just show no link.
-var SCHEMA_VERSION = 12;
+// v13 (2026-12-22): added candidates[].steps (optional array of strings,
+// defaults []) — a short, simplified step-by-step, shown on the detail card
+// below the ingredient chips, for deciding at the calendar without leaving
+// it. Deliberately not the full recipe: the complete verbatim method/exact
+// quantities stay in the per-recipe OneDrive Markdown file (meal-plan-pipeline
+// spec §6.5) and on recipeUrl's own page — steps here is a glance-level
+// summary, same spirit as `meta`. Purely additive; old candidates with no
+// `steps` just show no step list.
+var SCHEMA_VERSION = 13;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -780,6 +792,7 @@ function normalizeCandidate(c){
     text: String(c.text || ""),
     meta: String(c.meta || ""),
     recipeUrl: String(c.recipeUrl || ""),
+    steps: _fbArr(c.steps).map(function(s){ return String(s || ""); }).filter(Boolean),
     ingredients: _fbArr(c.ingredients).map(normalizeIngredient)
   };
 }
@@ -1299,10 +1312,12 @@ function renderPlannerPool(trackId){
 // simplified look at the one dish you're deciding between — its text/meta, a
 // link to its source recipe when it has one (a plain pantry item like
 // "oatmeal and peanut butter" just won't set recipeUrl, so no link shows —
-// never guessed), and its ingredient chips, same statuses as the Ingredients
-// view, so you can see what's missing without leaving the calendar. Triggers
-// off `_picked` regardless of whether it came from the pool or a day, same
-// as the thin banner it replaces.
+// never guessed), its ingredient chips, same statuses as the Ingredients
+// view, and (v13) a short simplified step-by-step when one's been pushed —
+// the full verbatim method stays in the OneDrive recipe file/recipeUrl's own
+// page, this is just enough to decide at the calendar without leaving it.
+// Triggers off `_picked` regardless of whether it came from the pool or a
+// day, same as the thin banner it replaces.
 function renderPickedDetailCard(cand){
   if(!cand) return '<div class="planner-picked-banner"><span>Tap a day to place it.</span><button onclick="cancelPick()">Cancel</button></div>';
   var statusCls = 'status-' + aggregateIngredientStatus(cand.ingredients);
@@ -1314,6 +1329,7 @@ function renderPickedDetailCard(cand){
       '</div>' +
       (cand.recipeUrl ? '<a class="picked-detail-link" href="' + esc(cand.recipeUrl) + '" target="_blank" rel="noopener">View recipe &rarr;</a>' : '') +
       (cand.ingredients.length ? renderIngredientChips(cand.ingredients) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
+      (cand.steps && cand.steps.length ? '<ol class="picked-detail-steps">' + cand.steps.map(function(s){ return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' : '') +
       '<div class="picked-detail-hint">Tap a day above to place it.</div>' +
     '</div>';
 }
@@ -1766,6 +1782,7 @@ function renderIngredientsRecipes(){
         '<div class="candidate-card-head"><div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div></div>' +
         (c.recipeUrl ? '<a class="picked-detail-link" href="'+esc(c.recipeUrl)+'" target="_blank" rel="noopener">View recipe &rarr;</a>' : '') +
         (c.ingredients.length ? renderIngredientChips(c.ingredients) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
+        (c.steps && c.steps.length ? '<ol class="picked-detail-steps">' + c.steps.map(function(s){ return '<li>'+esc(s)+'</li>'; }).join('') + '</ol>' : '') +
       '</div>';
     }).join('');
     return '<div class="pool-track"><div class="pool-track-label">'+esc(tr.label)+'</div>'+cards+'</div>';
