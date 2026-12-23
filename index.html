@@ -826,13 +826,28 @@ function normalizeTrack(t, fallbackLabel, id){
       })
     : (t.note ? [{ text: String(t.note), requestedAt: "", resolved: false, resolvedAt: "" }] : []);
   var slots = SLOT_KEYS[id] || ["main"];
+  var trackStatus = (t.status === "approved" || t.status === "needs") ? t.status : "proposed";
   var candidates = {}, assignments = {};
   slots.forEach(function(slot){
     // v11: dinner's old single "main" slot only ever meant "dinner" — if
     // nothing's been pushed to the new "dinner" slot yet, read the old "main"
     // key instead so a track pushed before this version doesn't go blank.
     var legacyKey = (id === "dinner" && slot === "dinner" && !((t.candidates || {}).dinner) && (t.candidates || {}).main) ? "main" : slot;
-    candidates[slot] = _fbArr((t.candidates || {})[legacyKey]).map(normalizeCandidate);
+    var rawCandidates = _fbArr((t.candidates || {})[legacyKey]);
+    candidates[slot] = rawCandidates.map(normalizeCandidate);
+    // Migration (v14, 2026-12-22): candidates had no status field before v14
+    // existed — approval used to live only on the whole track. A track that
+    // was already "approved" under that old all-or-nothing model would have
+    // every pre-existing candidate silently default to "proposed" the moment
+    // this version loads it, vanishing from the Ingredients page even though
+    // nothing about them actually changed. Only candidates with no raw status
+    // of their own get promoted this way — once a status is set explicitly
+    // (by a person or a later push), that's respected instead.
+    if(trackStatus === "approved"){
+      candidates[slot].forEach(function(c, i){
+        if(rawCandidates[i] && rawCandidates[i].status === undefined) c.status = "approved";
+      });
+    }
     var incomingA = (t.assignments || {})[legacyKey] || {};
     var a = emptyAssignments();
     DAY_KEYS.forEach(function(d){
@@ -844,7 +859,7 @@ function normalizeTrack(t, fallbackLabel, id){
   });
   return {
     label: t.label || fallbackLabel,
-    status: (t.status === "approved" || t.status === "needs") ? t.status : "proposed",
+    status: trackStatus,
     summary: String(t.summary || ""),
     detail: String(t.detail || ""),
     rows: _fbArr(t.rows).map(function(r){ return {heading:String(r.heading||""), text:String(r.text||""), meta:String(r.meta||"")}; }),
