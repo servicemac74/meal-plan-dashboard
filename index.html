@@ -319,6 +319,7 @@
   .candidate-day-badge.unplaced{color:var(--muted2); font-weight:600;}
   .candidate-card-actions{display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;}
   .candidate-card-actions .chip-btn{flex:0 0 auto; padding:6px 10px;}
+  .candidate-data-readout{font-size:10.5px; color:var(--muted2); margin-top:4px;}
 
   @media (min-width:520px){
     .planner-day-row{grid-template-columns:52px repeat(var(--cols,1), 1fr);}
@@ -1930,6 +1931,11 @@ function renderCandidatesBlock(id){
         '<div class="candidate-card-head">' +
           '<div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div>' +
           '<div class="candidate-day-badge'+(day?'':' unplaced')+'">'+(day?day:'Unplaced')+'</div>' +
+        '</div>' +
+        '<div class="candidate-data-readout">' +
+          (c.recipeUrl ? 'Recipe link' : 'No recipe link') + ' &middot; ' +
+          (c.ingredients.length ? c.ingredients.length+' ingredient'+(c.ingredients.length===1?'':'s') : 'No ingredients') + ' &middot; ' +
+          (c.steps.length ? c.steps.length+' step'+(c.steps.length===1?'':'s') : 'No steps') +
         '</div>' +
         '<div class="candidate-card-actions">' +
           '<div class="status-pill '+cs+'">'+ (cs==="approved"?"Approved":cs==="needs"?"Needs changes":"Proposed") +'</div>' +
