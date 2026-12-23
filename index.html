@@ -320,6 +320,15 @@
   .ingredient-source-row{display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:11.5px; padding:3px 0;}
   .ingredient-source-row + .ingredient-source-row{border-top:1px solid var(--line);}
   .ingredient-source-recipe{color:#3A3630;}
+  .ingredients-columns{
+    display:flex; gap:10px; margin-top:4px; overflow-x:auto; -webkit-overflow-scrolling:touch;
+    padding-bottom:4px; /* room for the scrollbar without clipping the last chip */
+  }
+  .ingredients-column{flex:0 0 150px; width:150px;}
+  .ingredients-column .pool-label{margin-top:0;}
+  .ingredient-chips-col{display:flex; flex-direction:column; align-items:flex-start; gap:5px;}
+  .ingredient-chips-col .ingredient-chip{white-space:normal; text-align:left; width:100%; box-sizing:border-box;}
+  .ingredient-chips-col .ingredient-source-detail{width:100%; box-sizing:border-box;}
   .candidate-card{
     border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:#FBFAF7;
   }
@@ -1965,13 +1974,19 @@ function renderIngredientsCombined(){
   if(!order.some(function(k){ return Object.keys(buckets[k]).length; })){
     return '<div class="pool-empty">No ingredient data yet on any approved recipe.</div>';
   }
-  // Alphabetical, case/locale-aware so a capitalized name doesn't sort ahead
-  // of every lowercase one — Chris's "confirm everything is sorted
-  // alphabetically" request.
-  return order.filter(function(k){ return Object.keys(buckets[k]).length; }).map(function(k){
+  // Side-by-side columns, one per status (Chris's explicit call, 2026-12-22,
+  // over a shared-alphabet single list — he confirmed he wants the literal
+  // columns layout even knowing it won't by itself line up near-duplicate
+  // names across columns, since each column keeps its own alphabetical
+  // order). Horizontally scrollable so 4-5 columns still work on a phone
+  // without squeezing every name unreadably narrow.
+  return '<div class="ingredients-columns">' + order.filter(function(k){ return Object.keys(buckets[k]).length; }).map(function(k){
+    // Alphabetical, case/locale-aware so a capitalized name doesn't sort
+    // ahead of every lowercase one — Chris's "confirm everything is sorted
+    // alphabetically" request.
     var names = Object.keys(buckets[k]).sort(function(a,b){ return a.localeCompare(b, undefined, {sensitivity:'base'}); });
-    return '<div class="pool-section"><div class="pool-label">'+esc(INGREDIENT_STATUS_LABEL[k])+' ('+names.length+')</div>' +
-      '<div class="ingredient-chips">' + names.map(function(n){
+    return '<div class="ingredients-column"><div class="pool-label">'+esc(INGREDIENT_STATUS_LABEL[k])+' ('+names.length+')</div>' +
+      '<div class="ingredient-chips-col">' + names.map(function(n){
         var rows = buckets[k][n];
         var open = !!(_pickedIngredient && _pickedIngredient.status === k && _pickedIngredient.name === n);
         var chip = '<span class="ingredient-chip '+k+(open?' on':'')+'" data-ing="'+esc(n)+'" onclick="toggleIngredientDetail(\''+k+'\', this.dataset.ing)">'+esc(n)+
@@ -1982,7 +1997,7 @@ function renderIngredientsCombined(){
         }).join('') + '</div>' : '';
         return chip + detail;
       }).join('') + '</div></div>';
-  }).join('');
+  }).join('') + '</div>';
 }
 function renderIngredientsView(){
   var segs = [["recipes","Recipe by recipe"],["combined","Combined list"]];
