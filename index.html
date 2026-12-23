@@ -311,6 +311,15 @@
   .ingredient-chip.need_to_buy{background:var(--needs-bg); color:var(--needs-fg); border-color:var(--needs-fg);}
   .ingredient-chip.on_list{background:var(--proposed-bg); color:var(--proposed-fg); border-color:var(--proposed-fg);}
   .ingredient-chip.confirmed_purchase{background:var(--purchased-bg); color:var(--purchased-fg); border-color:var(--purchased-fg);}
+  .ingredient-chip{cursor:pointer;}
+  .ingredient-chip.on{box-shadow:0 0 0 2px var(--accent) inset;}
+  .ingredient-chip-count{font-weight:700; opacity:.7;}
+  .ingredient-source-detail{
+    flex:1 0 100%; border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin-top:2px; background:#FBFAF7;
+  }
+  .ingredient-source-row{display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:11.5px; padding:3px 0;}
+  .ingredient-source-row + .ingredient-source-row{border-top:1px solid var(--line);}
+  .ingredient-source-recipe{color:#3A3630;}
   .candidate-card{
     border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:#FBFAF7;
   }
@@ -1071,6 +1080,7 @@ var _plannerFilter = "all"; // "all" | "dinner" | "lunch" | "personal"
 var _picked = null; // {trackId, slot, candidateId} — the card currently "picked up" for tap-to-place
 var _poolDrawerOpen = true; // Day Planner's pool drawer (see render note below) — collapsible, open by default
 var _ingredientsView = "recipes"; // "recipes" | "combined" — see INGREDIENT STATUS VIEW below
+var _pickedIngredient = null; // {status, name} — which Combined list ingredient has its recipe/day source detail open
 
 // ============================================================================
 // MULTI-WEEK TABLE — STATE.weeks/currentWeekId bookkeeping. See the DATA
@@ -1122,6 +1132,7 @@ function blankFlatForWeek(weekMeta){
 // disable; a never-visited week is synthesized blank on arrival.
 function goToWeek(delta){
   _picked = null; // a held Day Planner card belongs to the week being left — don't carry a stale candidate id into the new one
+  _pickedIngredient = null; // ditto for an open Combined-list ingredient's source detail
   syncActiveIntoWeeksTable(); // save what's on screen before leaving it
   var targetMeta = computeAdjacentWeek(STATE.week, delta);
   var targetId = computeWeekId(targetMeta);
@@ -1924,28 +1935,52 @@ function renderIngredientsRecipes(){
     return '<div class="pool-track"><div class="pool-track-label">'+esc(tr.label)+'</div>'+cards+'</div>';
   }).join('');
 }
+function dayLabelForCandidate(trackId, slot, candId){
+  var byDay = (STATE.tracks[trackId].assignments[slot]) || {};
+  var days = DAY_KEYS.filter(function(d){ return (byDay[d]||[]).indexOf(candId) !== -1; });
+  return days.length ? days.join(', ') : 'Unplaced';
+}
+function toggleIngredientDetail(status, name){
+  _pickedIngredient = (_pickedIngredient && _pickedIngredient.status === status && _pickedIngredient.name === name) ? null : { status: status, name: name };
+  render();
+}
 function renderIngredientsCombined(){
   var tracks = approvedCandidatesByTrack();
-  var buckets = { on_hand: [], confirmed_purchase: [], need_to_buy: [], on_list: [], "": [] };
-  var seen = {};
+  // Grouped by (status, name) rather than deduped-away, so every recipe/day
+  // that uses a given ingredient under this status is still available for
+  // the click-to-see-source detail below — only the chip itself is one per
+  // name; nothing about which recipes use it is dropped.
+  var buckets = { on_hand: {}, confirmed_purchase: {}, need_to_buy: {}, on_list: {}, "": {} };
   tracks.forEach(function(tr){
     tr.items.forEach(function(it){
+      var day = dayLabelForCandidate(tr.id, it.slot, it.candidate.id);
       it.candidate.ingredients.forEach(function(ing){
-        var key = ing.status + '|' + ing.name;
-        if(seen[key]) return;
-        seen[key] = true;
-        buckets[ing.status].push(ing.name);
+        var bucket = buckets[ing.status];
+        if(!bucket[ing.name]) bucket[ing.name] = [];
+        bucket[ing.name].push({ trackLabel: tr.label, text: it.candidate.text, day: day });
       });
     });
   });
   var order = ["on_hand", "confirmed_purchase", "need_to_buy", "on_list", ""];
-  if(!order.some(function(k){ return buckets[k].length; })){
+  if(!order.some(function(k){ return Object.keys(buckets[k]).length; })){
     return '<div class="pool-empty">No ingredient data yet on any approved recipe.</div>';
   }
-  return order.filter(function(k){ return buckets[k].length; }).map(function(k){
-    return '<div class="pool-section"><div class="pool-label">'+esc(INGREDIENT_STATUS_LABEL[k])+' ('+buckets[k].length+')</div>' +
-      '<div class="ingredient-chips">' + buckets[k].slice().sort().map(function(n){
-        return '<span class="ingredient-chip '+k+'">'+esc(n)+'</span>';
+  // Alphabetical, case/locale-aware so a capitalized name doesn't sort ahead
+  // of every lowercase one — Chris's "confirm everything is sorted
+  // alphabetically" request.
+  return order.filter(function(k){ return Object.keys(buckets[k]).length; }).map(function(k){
+    var names = Object.keys(buckets[k]).sort(function(a,b){ return a.localeCompare(b, undefined, {sensitivity:'base'}); });
+    return '<div class="pool-section"><div class="pool-label">'+esc(INGREDIENT_STATUS_LABEL[k])+' ('+names.length+')</div>' +
+      '<div class="ingredient-chips">' + names.map(function(n){
+        var rows = buckets[k][n];
+        var open = !!(_pickedIngredient && _pickedIngredient.status === k && _pickedIngredient.name === n);
+        var chip = '<span class="ingredient-chip '+k+(open?' on':'')+'" data-ing="'+esc(n)+'" onclick="toggleIngredientDetail(\''+k+'\', this.dataset.ing)">'+esc(n)+
+          (rows.length>1?' <span class="ingredient-chip-count">&times;'+rows.length+'</span>':'')+'</span>';
+        var detail = open ? '<div class="ingredient-source-detail">' + rows.map(function(r){
+          return '<div class="ingredient-source-row"><span class="ingredient-source-recipe">'+esc(r.trackLabel)+' — '+esc(r.text)+'</span>' +
+            '<span class="candidate-day-badge'+(r.day==="Unplaced"?' unplaced':'')+'">'+esc(r.day)+'</span></div>';
+        }).join('') + '</div>' : '';
+        return chip + detail;
       }).join('') + '</div></div>';
   }).join('');
 }
@@ -2157,6 +2192,7 @@ function setImportStatus(msg, ok){
 // dashboard — see README.md "Feeding a new week in".
 function importWeek(){
   _picked = null; // whatever was held may no longer exist once new track data lands
+  _pickedIngredient = null;
   var raw = document.getElementById('importBox').value.trim();
   if(!raw){ setImportStatus('Paste a week\'s JSON first.', false); return; }
   var data;
@@ -2316,6 +2352,7 @@ function copyWantListText(){
 // the only difference between a full reset and a tracks-only reset.
 function resetWeek(keepInputs){
   _picked = null; // whatever was held doesn't survive a reset
+  _pickedIngredient = null;
   var verb = keepInputs ? 'Clear the tracks (keeping the pantry and want-list data) and start fresh?' : 'Clear everything, including the pantry and want-list data, and start fresh?';
   if(!confirm(verb)) return;
   var snapshot = {
@@ -2465,6 +2502,7 @@ var FB = (function(){
   function _applyPayload(result){
     if(!result) return;
     _picked = null; // a remote write can replace/renumber candidates out from under a local pick-up in progress
+    _pickedIngredient = null;
     var incoming = normalizeState(result);
     var incomingId = incoming.currentWeekId;
     var localWeeks = STATE.weeks || {};
