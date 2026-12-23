@@ -1091,7 +1091,17 @@ function weekIsEmpty(){
   if(STATE.wantList.items.length || STATE.adIntake.items.length || STATE.adIntake.sources.length) return false;
   var o = STATE.orderPickup;
   if(o.orderPlacedAt || o.pickupDate || o.pickupVerifiedAt || o.followUpNeeded || o.note) return false;
-  return TRACK_IDS.every(function(id){ return STATE.tracks[id].rows.length === 0; });
+  return TRACK_IDS.every(function(id){
+    var t = STATE.tracks[id];
+    if(t.rows.length) return false;
+    // candidates/assignments (the preferred push shape since 2026-12-22,
+    // see meal-plan-pipeline spec's Captured log) replaced rows for fresh
+    // runs, but this check still only looked at rows — a week pushed with
+    // real candidate data but nothing else (no pantry/Ad Intake yet) read
+    // as "empty" and hid the Recipe Picker card entirely. Fixed 2026-12-22.
+    var cands = t.candidates || {};
+    return Object.keys(cands).every(function(k){ return !(cands[k] && cands[k].length); });
+  });
 }
 
 // ============================================================================
