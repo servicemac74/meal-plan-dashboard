@@ -317,17 +317,23 @@
   .ingredient-source-detail{
     flex:1 0 100%; border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin-top:2px; background:#FBFAF7;
   }
-  .ingredient-source-row{display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:11.5px; padding:3px 0;}
+  .ingredient-source-row{display:flex; flex-direction:column; align-items:flex-start; gap:1px; font-size:11px; padding:3px 0;}
   .ingredient-source-row + .ingredient-source-row{border-top:1px solid var(--line);}
   .ingredient-source-recipe{color:#3A3630;}
   .ingredients-columns{
-    display:flex; gap:10px; margin-top:4px; overflow-x:auto; -webkit-overflow-scrolling:touch;
-    padding-bottom:4px; /* room for the scrollbar without clipping the last chip */
+    display:grid; grid-template-columns:repeat(auto-fit, minmax(0, 1fr)); gap:6px; margin-top:4px;
+    /* No horizontal scroll (Chris's explicit call, 2026-12-23) — as many
+       equal-width columns as there are status groups, shrinking to fit the
+       viewport instead of overflowing it, so nothing (including a clicked
+       ingredient's source detail) is ever off to the side. */
   }
-  .ingredients-column{flex:0 0 150px; width:150px;}
-  .ingredients-column .pool-label{margin-top:0;}
-  .ingredient-chips-col{display:flex; flex-direction:column; align-items:flex-start; gap:5px;}
-  .ingredient-chips-col .ingredient-chip{white-space:normal; text-align:left; width:100%; box-sizing:border-box;}
+  .ingredients-column{min-width:0;} /* lets a column shrink below its content's natural width instead of forcing overflow */
+  .ingredients-column .pool-label{margin-top:0; font-size:10px; line-height:1.3;}
+  .ingredient-chips-col{display:flex; flex-direction:column; align-items:flex-start; gap:5px; min-width:0;}
+  .ingredient-chips-col .ingredient-chip{
+    white-space:normal; text-align:left; width:100%; box-sizing:border-box;
+    border-radius:6px; overflow-wrap:break-word; word-break:break-word;
+  }
   .ingredient-chips-col .ingredient-source-detail{width:100%; box-sizing:border-box;}
   .candidate-card{
     border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:#FBFAF7;
