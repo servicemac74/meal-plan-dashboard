@@ -144,6 +144,8 @@
   .chip-btn.needs.on{background:var(--warn); color:#fff;}
   .chip-btn.remove{color:var(--muted2); border:1px solid var(--line); flex:0 0 auto;}
   .chip-btn.remove:hover{color:var(--warn); border-color:var(--warn);}
+  .chip-btn.edit{color:var(--muted2); border:1px solid var(--line); flex:0 0 auto;}
+  .chip-btn.edit:hover{color:var(--accent); border-color:var(--accent);}
   .note-area{
     width:100%; box-sizing:border-box; min-height:52px; resize:vertical; border:1px solid var(--line);
     border-radius:10px; padding:8px 10px; font-size:12.5px; font-family:inherit; color:var(--ink);
@@ -399,6 +401,7 @@
       <div class="sub" id="weekSub">&nbsp;</div>
     </div>
     <div style="display:flex; gap:6px; flex:none;">
+      <button class="gear-btn" id="pipelineBtn" onclick="goToPhases()" title="Back to the phase pipeline (phases 1-7)">Pipeline</button>
       <button class="gear-btn" id="dayPlannerBtn" onclick="toggleViewMode('planner')" title="Plan which days this week's meals fall on">Day Planner</button>
       <button class="gear-btn" id="ingredientsBtn" onclick="toggleViewMode('ingredients')" title="Ingredient status for approved recipes">Ingredients</button>
       <button class="gear-btn" onclick="toggleSettings()" title="Load a new week / view history">&#9881;</button>
@@ -1256,6 +1259,7 @@ function render(){
     _viewMode === "ingredients" ? " · ingredient status for approved recipes" :
     " · review, flag, and set next run here";
   document.getElementById('weekSub').textContent = STATE.week.dateRange + subSuffix;
+  document.getElementById('pipelineBtn').classList.toggle('on', _viewMode === "phases");
   document.getElementById('dayPlannerBtn').classList.toggle('on', _viewMode === "planner");
   document.getElementById('ingredientsBtn').classList.toggle('on', _viewMode === "ingredients");
 
@@ -1347,6 +1351,14 @@ function render(){
 // ============================================================================
 function toggleViewMode(mode){
   _viewMode = (_viewMode === mode) ? "phases" : mode;
+  _picked = null;
+  render();
+}
+// Pipeline button (added 2026-12-23, Chris's request): a direct way back to
+// the phases 1-7 view from Day Planner or Ingredients, instead of having to
+// un-toggle whichever of those two is open.
+function goToPhases(){
+  _viewMode = "phases";
   _picked = null;
   render();
 }
@@ -2155,6 +2167,7 @@ function renderCandidatesBlock(id){
           '<div class="status-pill '+cs+'">'+ (cs==="approved"?"Approved":cs==="needs"?"Needs changes":"Proposed") +'</div>' +
           '<button class="chip-btn approve'+(cs==="approved"?" on":"")+'" onclick="setCandidateStatus(\''+id+'\',\''+slot+'\',\''+c.id+'\',\'approved\')">Approve</button>' +
           '<button class="chip-btn needs'+(cs==="needs"?" on":"")+'" onclick="setCandidateStatus(\''+id+'\',\''+slot+'\',\''+c.id+'\',\'needs\')">Needs changes</button>' +
+          '<button class="chip-btn edit" onclick="openEditRecipe(\''+id+'\',\''+slot+'\',\''+c.id+'\')" aria-label="Edit recipe" title="Edit this recipe">&#9998; Edit</button>' +
           '<button class="chip-btn remove" onclick="removeCandidate(\''+id+'\',\''+slot+'\',\''+c.id+'\')" aria-label="Remove recipe">Remove</button>' +
         '</div>' +
       '</div>';
@@ -2247,6 +2260,25 @@ function parseRecipePaste(raw){
 
 function openAddRecipe(trackId){
   _addRecipe[trackId] = { slot: SLOT_KEYS[trackId][0], text: '', meta: '', recipeUrl: '', paste: '', ingredients: [], steps: [], error: '' };
+  render();
+}
+// Edit an already-saved candidate (added 2026-12-23, Chris's request after
+// approving a recipe into the wrong slot — e.g. a seafood dish filed under
+// "Breakfast" that belongs on "Dinner" — and finding no way to fix it).
+// Reuses the same "+ Add recipe" form/draft (_addRecipe[trackId]) rather
+// than a second form, with editId/editOriginSlot marking it as an edit of
+// an existing candidate instead of a new one — see saveAddRecipe().
+function openEditRecipe(trackId, slot, candId){
+  var list = STATE.tracks[trackId].candidates[slot] || [];
+  var c = list.filter(function(x){ return x.id === candId; })[0];
+  if(!c) return;
+  _addRecipe[trackId] = {
+    slot: slot, editId: candId, editOriginSlot: slot,
+    text: c.text, meta: c.meta || '', recipeUrl: c.recipeUrl || '', paste: '',
+    ingredients: c.ingredients.map(function(i){ return { name: i.name, qty: i.qty || '', status: i.status || '', note: i.note || '' }; }),
+    steps: c.steps.slice(),
+    error: ''
+  };
   render();
 }
 function closeAddRecipe(trackId){
@@ -2349,8 +2381,9 @@ function renderAddRecipeSection(id){
       '<button class="step-btn" type="button" onclick="removeAddRecipeStepRow(\'' + id + '\',' + i + ')" aria-label="Remove step">&times;</button>' +
     '</div>';
   }).join('');
+  var isEdit = !!draft.editId;
   return '<div class="add-recipe-form">' +
-    '<div class="add-recipe-head"><div class="pool-label" style="margin:0;">Add recipe</div>' + slotPicker + '</div>' +
+    '<div class="add-recipe-head"><div class="pool-label" style="margin:0;">' + (isEdit ? 'Edit recipe' : 'Add recipe') + '</div>' + slotPicker + '</div>' +
     '<input type="text" class="add-recipe-input" placeholder="Dish name" id="addRecName-' + id + '" value="' + esc(draft.text) + '">' +
     '<input type="text" class="add-recipe-input" placeholder="Short note (optional)" id="addRecMeta-' + id + '" value="' + esc(draft.meta) + '">' +
     '<input type="text" class="add-recipe-input" placeholder="Recipe URL (optional)" id="addRecUrl-' + id + '" value="' + esc(draft.recipeUrl) + '">' +
@@ -2364,7 +2397,7 @@ function renderAddRecipeSection(id){
     stepRows +
     '<button class="chip-btn" type="button" onclick="addAddRecipeStepRow(\'' + id + '\')">+ Add step</button>' +
     '<div class="add-recipe-actions">' +
-      '<button class="chip-btn approve" type="button" onclick="saveAddRecipe(\'' + id + '\')">Save recipe</button>' +
+      '<button class="chip-btn approve" type="button" onclick="saveAddRecipe(\'' + id + '\')">' + (isEdit ? 'Save changes' : 'Save recipe') + '</button>' +
       '<button class="chip-btn" type="button" onclick="closeAddRecipe(\'' + id + '\')">Cancel</button>' +
     '</div>' +
   '</div>';
@@ -2534,10 +2567,21 @@ function stepWeeks(id, delta){
   persist();
 }
 
-// Creates a brand-new candidate from the "+ Add recipe" draft (see ADD
-// RECIPE section above) — status "proposed", same approval gate as any
-// pipeline-pushed candidate (Chris's explicit call, 2026-12-23: he's fine
-// reviewing every one of these, not having them auto-trusted).
+// Creates a brand-new candidate, OR (added 2026-12-23, Chris's request —
+// see openEditRecipe() above) saves edits to an existing one in place, from
+// the same "+ Add recipe"/"Edit recipe" draft (see ADD RECIPE section
+// above). A new candidate gets status "proposed" — same approval gate as
+// any pipeline-pushed candidate (Chris's explicit call, 2026-12-23: he's
+// fine reviewing every one of these, not having them auto-trusted). An
+// edited candidate KEEPS its existing status/id — fixing a mistake (e.g. a
+// dish filed under the wrong meal slot) isn't a new approval cycle.
+//
+// Editing can change `slot` (e.g. "Breakfast" -> "Dinner" within the same
+// track — SLOT_KEYS[trackId] lists every slot a track has). When it does,
+// the candidate object moves from the old slot's candidates array to the
+// new slot's, and any day(s) it was placed on in the Day Planner
+// (assignments[slot][day], see moveCard()) move with it so the placement
+// isn't silently dropped.
 function saveAddRecipe(trackId){
   var draft = _addRecipe[trackId];
   if(!draft) return;
@@ -2552,13 +2596,47 @@ function saveAddRecipe(trackId){
     .map(function(i){ return { name: (i.name || '').trim(), qty: (i.qty || '').trim(), status: i.status || '', note: (i.note || '').trim() }; })
     .filter(function(i){ return i.name; });
   var steps = draft.steps.map(function(s){ return (s || '').trim(); }).filter(Boolean);
+  var track = STATE.tracks[trackId];
+
+  if(draft.editId){
+    var fromSlot = draft.editOriginSlot;
+    var list = track.candidates[fromSlot] || [];
+    var idx = -1;
+    for(var i = 0; i < list.length; i++){ if(list[i].id === draft.editId){ idx = i; break; } }
+    if(idx === -1){ delete _addRecipe[trackId]; persist(); return; }
+    var existing = list[idx];
+    var updated = normalizeCandidate({
+      id: existing.id, text: text, meta: (draft.meta || '').trim(), recipeUrl: (draft.recipeUrl || '').trim(),
+      steps: steps, ingredients: ingredients, status: existing.status
+    });
+    var toSlot = draft.slot;
+    if(toSlot === fromSlot){
+      list[idx] = updated;
+    } else {
+      list.splice(idx, 1);
+      track.candidates[toSlot] = track.candidates[toSlot] || [];
+      track.candidates[toSlot].push(updated);
+      var fromA = track.assignments[fromSlot], toA = track.assignments[toSlot];
+      DAY_KEYS.forEach(function(day){
+        var ai = fromA[day].indexOf(existing.id);
+        if(ai !== -1){
+          fromA[day].splice(ai, 1);
+          if(toA[day].indexOf(existing.id) === -1) toA[day].push(existing.id);
+        }
+      });
+    }
+    delete _addRecipe[trackId];
+    persist();
+    return;
+  }
+
   var cand = normalizeCandidate({
     id: uid('cand'), text: text, meta: (draft.meta || '').trim(), recipeUrl: (draft.recipeUrl || '').trim(),
     steps: steps, ingredients: ingredients, status: 'proposed'
   });
   var slot = draft.slot;
-  STATE.tracks[trackId].candidates[slot] = STATE.tracks[trackId].candidates[slot] || [];
-  STATE.tracks[trackId].candidates[slot].push(cand);
+  track.candidates[slot] = track.candidates[slot] || [];
+  track.candidates[slot].push(cand);
   delete _addRecipe[trackId];
   persist();
 }
