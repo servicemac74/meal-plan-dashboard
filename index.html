@@ -142,6 +142,8 @@
   .chip-btn.approve.on{background:var(--accent); color:var(--accent-ink);}
   .chip-btn.needs{color:var(--warn); border:1px solid var(--warn);}
   .chip-btn.needs.on{background:var(--warn); color:#fff;}
+  .chip-btn.remove{color:var(--muted2); border:1px solid var(--line); flex:0 0 auto;}
+  .chip-btn.remove:hover{color:var(--warn); border-color:var(--warn);}
   .note-area{
     width:100%; box-sizing:border-box; min-height:52px; resize:vertical; border:1px solid var(--line);
     border-radius:10px; padding:8px 10px; font-size:12.5px; font-family:inherit; color:var(--ink);
@@ -2153,6 +2155,7 @@ function renderCandidatesBlock(id){
           '<div class="status-pill '+cs+'">'+ (cs==="approved"?"Approved":cs==="needs"?"Needs changes":"Proposed") +'</div>' +
           '<button class="chip-btn approve'+(cs==="approved"?" on":"")+'" onclick="setCandidateStatus(\''+id+'\',\''+slot+'\',\''+c.id+'\',\'approved\')">Approve</button>' +
           '<button class="chip-btn needs'+(cs==="needs"?" on":"")+'" onclick="setCandidateStatus(\''+id+'\',\''+slot+'\',\''+c.id+'\',\'needs\')">Needs changes</button>' +
+          '<button class="chip-btn remove" onclick="removeCandidate(\''+id+'\',\''+slot+'\',\''+c.id+'\')" aria-label="Remove recipe">Remove</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -2486,6 +2489,28 @@ function setCandidateStatus(trackId, slot, candId, status){
   var c = list.filter(function(x){ return x.id === candId; })[0];
   if(!c) return;
   c.status = (c.status === status) ? "proposed" : status;
+  persist();
+}
+// Permanently drops a candidate (pipeline-pushed or added via "+ Add
+// recipe") from the picker — there was no way to do this before 2026-12-23.
+// Also pulls it out of any day it's placed on in the Day Planner (a
+// candidate id can sit in more than one day's assignments[slot][day] array),
+// so a removed recipe doesn't leave an orphaned id behind that the Day
+// Planner would otherwise render as a blank/broken card. Uses the same
+// native confirm() already used for resetWeek() — no new confirmation
+// pattern introduced.
+function removeCandidate(trackId, slot, candId){
+  var list = STATE.tracks[trackId].candidates[slot] || [];
+  var c = list.filter(function(x){ return x.id === candId; })[0];
+  if(!c) return;
+  if(!confirm('Remove "' + c.text + '" from the picker? This can\'t be undone.')) return;
+  var idx = list.indexOf(c);
+  if(idx !== -1) list.splice(idx, 1);
+  var a = STATE.tracks[trackId].assignments[slot];
+  DAY_KEYS.forEach(function(day){
+    var ai = a[day].indexOf(candId);
+    if(ai !== -1) a[day].splice(ai, 1);
+  });
   persist();
 }
 function addTrackChangeRequest(id){
