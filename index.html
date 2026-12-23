@@ -618,6 +618,35 @@ var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // spec §6.5) and on recipeUrl's own page — steps here is a glance-level
 // summary, same spirit as `meta`. Purely additive; old candidates with no
 // `steps` just show no step list.
+// v14 (2026-12-22, Chris's request — "let's move forward with individual
+// recipe approvals, and let's not prevent a mass approval either"): added
+// candidates[].status (proposed/approved/needs, same values and meaning as
+// a track's own status, but per candidate) — see normalizeCandidate(),
+// setCandidateStatus(), and the Approve/Needs-changes buttons + status pill
+// on each candidate card in renderCandidatesBlock(). approvedCandidatesByTrack()
+// (the Ingredients view's gate) now reads candidate-level status instead of
+// track-level status. setTrackStatus() (the existing track-level Approve/
+// Needs-changes buttons) still cascades the same status onto every candidate
+// in that track in the same write, so the one-click mass-approve/flag
+// shortcut is unchanged — Chris was explicit this shouldn't cost that.
+// Migration for data saved before v14 existed: a candidate with no status
+// field of its own defaults to "proposed" in normalizeCandidate() — correct
+// for a track that was itself never approved, but wrong for one that *was*
+// already approved under the old all-or-nothing model, where every one of
+// its candidates would otherwise vanish from the Ingredients page the
+// instant this version loads them. normalizeTrack() now promotes a
+// candidate with no raw status of its own to match its already-approved
+// track's status; once a status is set explicitly (by a person, or by any
+// save under this version), that's respected instead. This safeguard
+// wasn't enough by itself for Week 52's real data, because an unrelated
+// save made under this version's own code, before the safeguard was
+// written, had already turned every candidate's "no status yet" default
+// into an explicit stored "proposed" — destroying the very signal the
+// safeguard looks for. Fixed with a one-time correction run directly
+// against the live Firebase data (every candidate in an already-approved/
+// needs track, across every week in `weeks`, forced to match its track's
+// status) rather than by the safeguard alone; see the meal-plan-pipeline
+// spec's Captured log, 2026-12-22, for the full incident.
 var SCHEMA_VERSION = 14;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
