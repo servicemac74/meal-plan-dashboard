@@ -317,6 +317,8 @@
   .candidate-card-head{display:flex; justify-content:space-between; gap:8px; align-items:baseline;}
   .candidate-day-badge{font-size:10px; font-weight:700; color:var(--accent); white-space:nowrap;}
   .candidate-day-badge.unplaced{color:var(--muted2); font-weight:600;}
+  .candidate-card-actions{display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;}
+  .candidate-card-actions .chip-btn{flex:0 0 auto; padding:6px 10px;}
 
   @media (min-width:520px){
     .planner-day-row{grid-template-columns:52px repeat(var(--cols,1), 1fr);}
@@ -453,7 +455,15 @@
 //             text, meta, recipeUrl (added v12, optional — link to the source
 //             recipe, omitted for a plain pantry item with no real recipe),
 //             steps (added v13, optional array of strings — a short
-//             simplified step-by-step, not the full recipe),
+//             simplified step-by-step, not the full recipe), status (added
+//             v14, 2026-12-22 — proposed/approved/needs, same values as a
+//             track's own status, but per candidate: Chris can approve one
+//             recipe without approving everything else proposed in that
+//             track. Gates the Ingredients page now, not the track-level
+//             status. The track-level Approve/Needs-changes buttons still
+//             cascade onto every candidate in that track, so one click can
+//             still mass-approve a whole track — Chris's call, don't take
+//             that shortcut away),
 //             ingredients:[{name, status, note}]}, the week's
 //             researched dish options, whether or not they've been placed on
 //             a day yet. `assignments` is the same slot keys, each a
@@ -607,7 +617,7 @@ var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // spec §6.5) and on recipeUrl's own page — steps here is a glance-level
 // summary, same spirit as `meta`. Purely additive; old candidates with no
 // `steps` just show no step list.
-var SCHEMA_VERSION = 13;
+var SCHEMA_VERSION = 14;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -793,7 +803,8 @@ function normalizeCandidate(c){
     meta: String(c.meta || ""),
     recipeUrl: String(c.recipeUrl || ""),
     steps: _fbArr(c.steps).map(function(s){ return String(s || ""); }).filter(Boolean),
-    ingredients: _fbArr(c.ingredients).map(normalizeIngredient)
+    ingredients: _fbArr(c.ingredients).map(normalizeIngredient),
+    status: (c.status === "approved" || c.status === "needs") ? c.status : "proposed"
   };
 }
 function emptyAssignments(){
@@ -1826,9 +1837,11 @@ function renderIngredientChips(ingredients){
 // check once while approving recipes, it's a reference you want again while
 // building the cart or cooking mid-week, so it gets its own header toggle
 // (same "independent of phaseIndex" pattern as the Day Planner) instead of a
-// slot in the linear phase stepper. Scoped to APPROVED tracks only — a
-// recipe still Proposed/Needs changes isn't locked in, so its ingredients
-// aren't worth planning a shop around yet. Two sub-views: recipe-by-recipe
+// slot in the linear phase stepper. Scoped to approved CANDIDATES (v14,
+// 2026-12-22 — per-candidate status, not the whole track) — a recipe still
+// Proposed/Needs changes isn't locked in, so its ingredients aren't worth
+// planning a shop around yet, but a sibling candidate in the same track can
+// stay unapproved without hiding this one. Two sub-views: recipe-by-recipe
 // (each approved candidate's own chips, same renderIngredientChips as
 // before) and a combined list — every approved candidate's ingredients,
 // deduped by exact (status, name) pair and grouped by status — Chris's
@@ -1838,10 +1851,11 @@ function renderIngredientChips(ingredients){
 function approvedCandidatesByTrack(){
   return TRACK_IDS.map(function(id){
     var t = STATE.tracks[id];
-    if(t.status !== "approved") return null;
     var items = [];
     SLOT_KEYS[id].forEach(function(slot){
-      (t.candidates[slot]||[]).forEach(function(c){ items.push({ slot: slot, candidate: c }); });
+      (t.candidates[slot]||[]).forEach(function(c){
+        if(c.status === "approved") items.push({ slot: slot, candidate: c });
+      });
     });
     if(!items.length) return null;
     return { id: id, label: t.label, items: items };
@@ -1911,10 +1925,16 @@ function renderCandidatesBlock(id){
     var slotLabel = slots.length > 1 ? (slot.charAt(0).toUpperCase()+slot.slice(1)+' — ') : '';
     return list.map(function(c){
       var day = assignedDayFor(id, slot, c.id);
+      var cs = c.status || "proposed";
       return '<div class="candidate-card">' +
         '<div class="candidate-card-head">' +
           '<div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div>' +
           '<div class="candidate-day-badge'+(day?'':' unplaced')+'">'+(day?day:'Unplaced')+'</div>' +
+        '</div>' +
+        '<div class="candidate-card-actions">' +
+          '<div class="status-pill '+cs+'">'+ (cs==="approved"?"Approved":cs==="needs"?"Needs changes":"Proposed") +'</div>' +
+          '<button class="chip-btn approve'+(cs==="approved"?" on":"")+'" onclick="setCandidateStatus(\''+id+'\',\''+slot+'\',\''+c.id+'\',\'approved\')">Approve</button>' +
+          '<button class="chip-btn needs'+(cs==="needs"?" on":"")+'" onclick="setCandidateStatus(\''+id+'\',\''+slot+'\',\''+c.id+'\',\'needs\')">Needs changes</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -2023,8 +2043,24 @@ function persist(){
 function setPhase(i){ STATE.week.phaseIndex = i; persist(); }
 function toggleExpand(id){ _expanded[id] = !_expanded[id]; render(); }
 function setTrackStatus(id, status){
+  // Mass-approve/needs shortcut (v14): the track-level button still stamps
+  // every candidate in the track with the same status in one click, on top
+  // of its own t.status (used for the overview pill and Meal Visualizers'
+  // gate) — individual per-candidate approval (setCandidateStatus) doesn't
+  // replace this, Chris's call, 2026-12-22.
   var t = STATE.tracks[id];
-  t.status = (t.status === status) ? "proposed" : status;
+  var newStatus = (t.status === status) ? "proposed" : status;
+  t.status = newStatus;
+  SLOT_KEYS[id].forEach(function(slot){
+    (t.candidates[slot] || []).forEach(function(c){ c.status = newStatus; });
+  });
+  persist();
+}
+function setCandidateStatus(trackId, slot, candId, status){
+  var list = (STATE.tracks[trackId].candidates[slot] || []);
+  var c = list.filter(function(x){ return x.id === candId; })[0];
+  if(!c) return;
+  c.status = (c.status === status) ? "proposed" : status;
   persist();
 }
 function addTrackChangeRequest(id){
