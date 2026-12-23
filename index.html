@@ -314,12 +314,15 @@
   .ingredient-chip{cursor:pointer;}
   .ingredient-chip.on{box-shadow:0 0 0 2px var(--accent) inset;}
   .ingredient-chip-count{font-weight:700; opacity:.7;}
+  .ingredient-chip-qty{font-weight:400; opacity:.7; font-style:italic;}
+  .ingredient-qty{font-weight:400; opacity:.75;}
   .ingredient-source-detail{
     flex:1 0 100%; border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin-top:2px; background:#FBFAF7;
   }
   .ingredient-source-row{display:flex; flex-direction:column; align-items:flex-start; gap:1px; font-size:11px; padding:3px 0;}
   .ingredient-source-row + .ingredient-source-row{border-top:1px solid var(--line);}
   .ingredient-source-recipe{color:#3A3630;}
+  .ingredient-source-qty{color:var(--muted2); font-style:italic;}
   .ingredients-columns{
     display:grid; grid-template-columns:repeat(auto-fit, minmax(0, 1fr)); gap:6px; margin-top:4px;
     /* No horizontal scroll (Chris's explicit call, 2026-12-23) — as many
@@ -489,7 +492,7 @@
 //             cascade onto every candidate in that track, so one click can
 //             still mass-approve a whole track — Chris's call, don't take
 //             that shortcut away),
-//             ingredients:[{name, status, note}]}, the week's
+//             ingredients:[{name, status, note, qty}]}, the week's
 //             researched dish options, whether or not they've been placed on
 //             a day yet. `assignments` is the same slot keys, each a
 //             {Mon..Sun: [candidateId, ...]} map saying which candidate(s) (if
@@ -505,8 +508,10 @@
 //             "confirmed_purchase"/"need_to_buy"/"on_list" — set upstream by whichever session
 //             researched the recipe (it already cross-checks the pantry file
 //             per the vault spec's Recipe Picker procedure), not computed by
-//             this app via string-matching. See README.md's Day Planner /
-//             ingredient-status sections.
+//             this app via string-matching. `ingredients[].qty` (v15, free
+//             text, e.g. "2 tbsp") is the same — the recipe's own required
+//             amount, set upstream, never derived here. See README.md's Day
+//             Planner / ingredient-status sections.
 //   cartBuild: { listBuilt, cartPopulated, note } — Cart Build + Prep Plan
 //             checkpoint flags, same glance-able-summary pattern as
 //             orderPickup; the Kroger cart's actual contents stay external.
@@ -671,7 +676,24 @@ var DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // needs track, across every week in `weeks`, forced to match its track's
 // status) rather than by the safeguard alone; see the meal-plan-pipeline
 // spec's Captured log, 2026-12-22, for the full incident.
-var SCHEMA_VERSION = 14;
+// v15 (2026-12-23, Chris's request — "ingredient list needs to specify
+// quantity; per recipe should note recipe requirements and combined list
+// should note total quantities"): added ingredients[].qty (free-text
+// string, defaults "") — same upstream-set-not-derived rule as `status`/
+// `note` (see normalizeIngredient()): whoever researches the recipe writes
+// the amount the recipe itself calls for (e.g. "2 tbsp"), this app never
+// guesses it. renderIngredientChips() (Recipe Picker/Ingredients
+// recipe-by-recipe view) shows it next to each ingredient as the recipe's
+// own requirement. renderIngredientsCombined() shows a same-unit numeric
+// sum across every approved recipe using that ingredient under that status
+// (sumQuantities()) — arithmetic only, never a unit conversion (tbsp to
+// cup, etc.), since that would mean this app silently guessing equivalence
+// Chris hasn't confirmed. A quantity it can't parse as a number (blank, "to
+// taste", etc.) or that's in a different unit than the rest is never
+// dropped or forced into the sum — it's listed alongside the computed
+// total instead (e.g. "4 tbsp + to taste"). Purely additive; an ingredient
+// with no `qty` yet just shows none, same as a missing `note` today.
+var SCHEMA_VERSION = 15;
 var HISTORY_CAP = 26; // about six months of weekly runs
 
 var _counter = 0;
@@ -844,10 +866,10 @@ function _fbArr(val){
 // derives it by string-matching an ingredient name against pantry/want-list
 // text itself. See the DATA MODEL comment's v10 note for why.
 function normalizeIngredient(i){
-  if(typeof i === "string") return { name: i, status: "", note: "" };
+  if(typeof i === "string") return { name: i, status: "", note: "", qty: "" };
   i = i || {};
   var status = (i.status === "on_hand" || i.status === "need_to_buy" || i.status === "on_list" || i.status === "confirmed_purchase") ? i.status : "";
-  return { name: String(i.name || ""), status: status, note: String(i.note || "") };
+  return { name: String(i.name || ""), status: status, note: String(i.note || ""), qty: String(i.qty || "") };
 }
 function normalizeCandidate(c){
   c = c || {};
@@ -1899,7 +1921,9 @@ var INGREDIENT_STATUS_LABEL = { on_hand: "on hand", confirmed_purchase: "confirm
 function renderIngredientChips(ingredients){
   if(!ingredients.length) return '';
   return '<div class="ingredient-chips">' + ingredients.map(function(i){
-    return '<span class="ingredient-chip ' + (i.status||'') + '" title="' + esc(INGREDIENT_STATUS_LABEL[i.status] || i.status) + (i.note ? ' — '+esc(i.note) : '') + '">' + esc(i.name) + '</span>';
+    var title = (INGREDIENT_STATUS_LABEL[i.status] || i.status) + (i.qty ? ' — '+i.qty : '') + (i.note ? ' — '+i.note : '');
+    return '<span class="ingredient-chip ' + (i.status||'') + '" title="' + esc(title) + '">' + esc(i.name) +
+      (i.qty ? ' <span class="ingredient-qty">('+esc(i.qty)+')</span>' : '') + '</span>';
   }).join('') + '</div>';
 }
 // ============================================================================
@@ -1959,6 +1983,52 @@ function toggleIngredientDetail(status, name){
   _pickedIngredient = (_pickedIngredient && _pickedIngredient.status === status && _pickedIngredient.name === name) ? null : { status: status, name: name };
   render();
 }
+// Combines a list of raw ingredient quantity strings (e.g. "2 tbsp", "1/2 cup")
+// into one display string: numeric amounts sharing the same unit are added
+// together, and anything that isn't a leading-number-plus-unit (blank, "to
+// taste", or a unit no other occurrence used) is listed as-is alongside the
+// computed subtotal(s) rather than dropped or force-converted — this app
+// never guesses a unit equivalence Chris hasn't confirmed (added v15).
+function parseQty(s){
+  s = String(s || '').trim();
+  var m = s.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(.*)$/);
+  if(!m) return null;
+  var numPart = m[1], unit = m[2].trim();
+  var amount;
+  if(numPart.indexOf('/') !== -1){
+    var bits = numPart.split(' ');
+    var frac = (bits.length === 2 ? bits[1] : bits[0]).split('/');
+    amount = (bits.length === 2 ? parseFloat(bits[0]) : 0) + (parseFloat(frac[0]) / parseFloat(frac[1]));
+  } else {
+    amount = parseFloat(numPart);
+  }
+  if(isNaN(amount)) return null;
+  return { amount: amount, unit: unit };
+}
+function formatQtyAmount(n){
+  return String(Math.round(n * 100) / 100);
+}
+function sumQuantities(qtys){
+  var order = [], groups = {}, unparsed = [];
+  qtys.forEach(function(q){
+    var p = parseQty(q);
+    if(!p){ unparsed.push(q); return; }
+    // Group "cup"/"cups" (etc.) together by a singular-stripped key so a mix
+    // of singular/plural spellings still sums into one total, but the unit
+    // text shown is whichever literal spelling the recipes actually used
+    // most often — never a guessed/invented plural form.
+    var key = p.unit.toLowerCase().replace(/s$/, '');
+    if(!groups[key]){ groups[key] = { total: 0, spellings: {} }; order.push(key); }
+    groups[key].total += p.amount;
+    if(p.unit){ groups[key].spellings[p.unit] = (groups[key].spellings[p.unit] || 0) + 1; }
+  });
+  var parts = order.map(function(k){
+    var g = groups[k];
+    var bestSpelling = Object.keys(g.spellings).sort(function(a,b){ return g.spellings[b]-g.spellings[a]; })[0] || '';
+    return formatQtyAmount(g.total) + (bestSpelling ? ' ' + bestSpelling : '');
+  });
+  return parts.concat(unparsed).join(' + ');
+}
 function renderIngredientsCombined(){
   var tracks = approvedCandidatesByTrack();
   // Grouped by (status, name) rather than deduped-away, so every recipe/day
@@ -1972,7 +2042,7 @@ function renderIngredientsCombined(){
       it.candidate.ingredients.forEach(function(ing){
         var bucket = buckets[ing.status];
         if(!bucket[ing.name]) bucket[ing.name] = [];
-        bucket[ing.name].push({ trackLabel: tr.label, text: it.candidate.text, day: day });
+        bucket[ing.name].push({ trackLabel: tr.label, text: it.candidate.text, day: day, qty: ing.qty });
       });
     });
   });
@@ -1984,8 +2054,8 @@ function renderIngredientsCombined(){
   // over a shared-alphabet single list — he confirmed he wants the literal
   // columns layout even knowing it won't by itself line up near-duplicate
   // names across columns, since each column keeps its own alphabetical
-  // order). Horizontally scrollable so 4-5 columns still work on a phone
-  // without squeezing every name unreadably narrow.
+  // order). No horizontal scroll (changed 2026-12-23) — columns share the
+  // viewport width and shrink to fit instead.
   return '<div class="ingredients-columns">' + order.filter(function(k){ return Object.keys(buckets[k]).length; }).map(function(k){
     // Alphabetical, case/locale-aware so a capitalized name doesn't sort
     // ahead of every lowercase one — Chris's "confirm everything is sorted
@@ -1995,10 +2065,15 @@ function renderIngredientsCombined(){
       '<div class="ingredient-chips-col">' + names.map(function(n){
         var rows = buckets[k][n];
         var open = !!(_pickedIngredient && _pickedIngredient.status === k && _pickedIngredient.name === n);
+        // Total quantity (v15) — sum of whatever qty each source recipe set,
+        // same-unit amounts added together, anything else listed as-is (see
+        // sumQuantities()). Blank when no source set a qty at all.
+        var qtyTotal = sumQuantities(rows.map(function(r){ return r.qty; }).filter(Boolean));
         var chip = '<span class="ingredient-chip '+k+(open?' on':'')+'" data-ing="'+esc(n)+'" onclick="toggleIngredientDetail(\''+k+'\', this.dataset.ing)">'+esc(n)+
-          (rows.length>1?' <span class="ingredient-chip-count">&times;'+rows.length+'</span>':'')+'</span>';
+          (rows.length>1?' <span class="ingredient-chip-count">&times;'+rows.length+'</span>':'')+
+          (qtyTotal?' <span class="ingredient-chip-qty">'+esc(qtyTotal)+'</span>':'')+'</span>';
         var detail = open ? '<div class="ingredient-source-detail">' + rows.map(function(r){
-          return '<div class="ingredient-source-row"><span class="ingredient-source-recipe">'+esc(r.trackLabel)+' — '+esc(r.text)+'</span>' +
+          return '<div class="ingredient-source-row"><span class="ingredient-source-recipe">'+esc(r.trackLabel)+' — '+esc(r.text)+(r.qty?' <span class="ingredient-source-qty">'+esc(r.qty)+'</span>':'')+'</span>' +
             '<span class="candidate-day-badge'+(r.day==="Unplaced"?' unplaced':'')+'">'+esc(r.day)+'</span></div>';
         }).join('') + '</div>' : '';
         return chip + detail;
