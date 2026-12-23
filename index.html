@@ -338,6 +338,33 @@
     border-radius:6px; overflow-wrap:break-word; word-break:break-word;
   }
   .ingredient-chips-col .ingredient-source-detail{width:100%; box-sizing:border-box;}
+  .add-recipe-btn{margin-top:8px;}
+  .add-recipe-form{
+    display:flex; flex-direction:column; gap:6px; border:1px solid var(--line); border-radius:10px;
+    padding:10px; margin-top:8px; background:#FBFAF7;
+  }
+  .add-recipe-head{display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;}
+  .add-recipe-input{
+    font:inherit; font-size:12.5px; padding:6px 8px; border:1px solid var(--line); border-radius:6px;
+    background:var(--paper); width:100%; box-sizing:border-box; min-width:0;
+  }
+  select.add-recipe-input{appearance:auto;}
+  .add-recipe-slot{width:auto;}
+  .add-recipe-paste{min-height:90px; resize:vertical; font-size:12px;}
+  .add-recipe-error{font-size:11.5px; color:var(--needs-fg);}
+  .add-recipe-ing-row{
+    display:flex; flex-direction:column; gap:3px; padding-bottom:6px; margin-bottom:2px;
+    border-bottom:1px solid var(--line);
+  }
+  .add-recipe-ing-row-main{display:flex; gap:4px; align-items:center;}
+  .add-recipe-ing-row-main .add-recipe-input{flex:2 1 0;}
+  .add-recipe-ing-row-main .add-recipe-input.qty{flex:1 1 0;}
+  .add-recipe-ing-row-main select.add-recipe-input{flex:1.2 1 0;}
+  .add-recipe-ing-row-main .step-btn{flex:none;}
+  .add-recipe-step-row{display:flex; gap:4px; align-items:center;}
+  .add-recipe-step-row .add-recipe-input{flex:1 1 auto;}
+  .add-recipe-step-row .step-btn{flex:none;}
+  .add-recipe-actions{display:flex; gap:8px; margin-top:4px;}
   .candidate-card{
     border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:#FBFAF7;
   }
@@ -1118,6 +1145,15 @@ var _picked = null; // {trackId, slot, candidateId} — the card currently "pick
 var _poolDrawerOpen = true; // Day Planner's pool drawer (see render note below) — collapsible, open by default
 var _ingredientsView = "recipes"; // "recipes" | "combined" — see INGREDIENT STATUS VIEW below
 var _pickedIngredient = null; // {status, name} — which Combined list ingredient has its recipe/day source detail open
+// Recipe Picker "+ Add recipe" draft state, keyed by trackId — never synced.
+// Deliberately NOT reset on a remote Firebase write (_applyPayload): unlike
+// _picked/_pickedIngredient, a draft here doesn't reference an existing
+// candidate id (it's building a brand new one), so a background sync
+// mid-typing can't corrupt it — wiping it anyway would just lose typed
+// work for no correctness reason. It IS reset on goToWeek/importWeek/
+// resetWeek, since those change which week's tracks the draft would be
+// added to. See ADD RECIPE section below.
+var _addRecipe = {};
 
 // ============================================================================
 // MULTI-WEEK TABLE — STATE.weeks/currentWeekId bookkeeping. See the DATA
@@ -1170,6 +1206,7 @@ function blankFlatForWeek(weekMeta){
 function goToWeek(delta){
   _picked = null; // a held Day Planner card belongs to the week being left — don't carry a stale candidate id into the new one
   _pickedIngredient = null; // ditto for an open Combined-list ingredient's source detail
+  _addRecipe = {}; // an in-progress "add recipe" draft belongs to the track/week being left
   syncActiveIntoWeeksTable(); // save what's on screen before leaving it
   var targetMeta = computeAdjacentWeek(STATE.week, delta);
   var targetId = computeWeekId(targetMeta);
@@ -2124,6 +2161,212 @@ function renderCandidatesBlock(id){
     '<div class="pool-empty" style="margin-top:6px;">Day shown is from the Day Planner (top-right) — place or move dishes there, not here. Ingredient status for approved recipes is on the Ingredients view (top-right), not here.</div>';
 }
 
+// ============================================================================
+// ADD RECIPE (added 2026-12-23, Chris's request: "the ability to add a
+// recipe on the fly to the week... recipe import via URL, or by quick
+// ingredient list intake"). No schema change — this is a new way to CREATE
+// a candidate (normalizeCandidate() already supports everything it needs),
+// not a new field. A recipe added here lands at status "proposed", same as
+// any pipeline-pushed candidate — Chris was explicit he's fine reviewing
+// every newly-ingested recipe through the existing Approve/Needs-changes
+// gate rather than it being auto-trusted.
+//
+// Deliberately does NOT fetch a pasted URL itself, and does NOT call an
+// LLM to parse the paste — both would mean either a server-side proxy (this
+// app has none — a browser fetch() to an arbitrary recipe site is blocked
+// by CORS) or an API key shipped in client-side code, either way adding an
+// external paid dependency AGENTS.md rule 12 already rules out without
+// Chris's explicit go-ahead. Instead: a plain-text paste box plus a
+// deterministic, local parseRecipePaste() heuristic (see below) handles the
+// common "Ingredients" / "Instructions" recipe-card shape most sites use
+// (tested against a real copy-pasted recipe, including checkbox bullets,
+// "SEASONING:"-style sub-headers, and stray page furniture like "Cook
+// Mode" that leaks into a copy-paste — see the meal-plan-pipeline spec's
+// Captured log, 2026-12-23). A messier page is still usable: a URL can be
+// handed to a chat session instead, which reads it with full judgment and
+// either fills this same form on Chris's behalf or hands him a cleaner
+// paste. Either way, every field stays directly editable before Save —
+// the heuristic parse is a shortcut, never a silent final answer.
+// ============================================================================
+function parseRecipePaste(raw){
+  var lines = String(raw || '').split(/\r?\n/).map(function(l){ return l.trim(); });
+  var n = lines.length;
+  function idxOfHeader(re, from){
+    for(var i = from; i < n; i++){ if(re.test(lines[i])) return i; }
+    return -1;
+  }
+  var ingStart = idxOfHeader(/^ingredients\b/i, 0);
+  var instrStart = idxOfHeader(/^instructions\b/i, ingStart >= 0 ? ingStart : 0);
+  var stopRe = /^(notes?|nutrition)\b/i;
+
+  var BULLET_RE = /^[\u25A2\u2610\u25A1\u2022\u2023\u25E6\u2043*\-]+\s*/;
+  var ingLines = (ingStart >= 0 && instrStart > ingStart) ? lines.slice(ingStart + 1, instrStart) : [];
+  ingLines = ingLines.filter(function(l){ return l.length > 0; });
+
+  var bulletCount = ingLines.filter(function(l){ return BULLET_RE.test(l); }).length;
+  var useBullets = ingLines.length > 0 && bulletCount >= ingLines.length / 2;
+
+  function isSectionHeader(l){
+    var stripped = l.replace(/:$/, '');
+    return /^[A-Z][A-Z ,]*$/.test(stripped) && !/\d/.test(stripped);
+  }
+
+  var candidateIngLines = ingLines.filter(function(l){
+    if(useBullets) return BULLET_RE.test(l);
+    return !isSectionHeader(l);
+  }).map(function(l){ return l.replace(BULLET_RE, ''); });
+
+  var QTY_UNITS = ['tsp', 'tbsp', 'cup', 'cups', 'oz', 'lb', 'lbs', 'g', 'kg', 'ml', 'l', 'clove', 'cloves', 'slice', 'slices', 'can', 'cans', 'pinch', 'dash', 'each'];
+  function splitQtyName(l){
+    var m = l.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s+(.*)$/);
+    if(!m) return { name: l, qty: '' };
+    var num = m[1], rest = m[2];
+    var restWords = rest.split(/\s+/);
+    var firstWord = (restWords[0] || '').toLowerCase().replace(/[.,]$/, '');
+    if(QTY_UNITS.indexOf(firstWord) !== -1){
+      return { qty: num + ' ' + restWords[0], name: restWords.slice(1).join(' ').trim() };
+    }
+    return { qty: num, name: rest.trim() };
+  }
+  var ingredients = candidateIngLines.map(splitQtyName).filter(function(i){ return i.name; });
+
+  var steps = [];
+  if(instrStart >= 0){
+    for(var j = instrStart + 1; j < n; j++){
+      var l = lines[j];
+      if(!l) continue;
+      if(stopRe.test(l)) break;
+      steps.push(l);
+    }
+  }
+  return { ingredients: ingredients, steps: steps };
+}
+
+function openAddRecipe(trackId){
+  _addRecipe[trackId] = { slot: SLOT_KEYS[trackId][0], text: '', meta: '', recipeUrl: '', paste: '', ingredients: [], steps: [], error: '' };
+  render();
+}
+function closeAddRecipe(trackId){
+  delete _addRecipe[trackId];
+  render();
+}
+// Reads every live input/textarea for this draft back into _addRecipe
+// before any handler mutates it and calls render() — render() regenerates
+// the whole form from _addRecipe, so without this, anything just typed
+// (which only lives in the DOM, never stored reactively per keystroke,
+// same as every other free-text field in this app) would be wiped the
+// instant a row is added/removed or the slot picker changes.
+function syncAddRecipeFromDom(trackId){
+  var draft = _addRecipe[trackId];
+  if(!draft) return;
+  function val(id){ var el = document.getElementById(id); return el ? el.value : undefined; }
+  var v;
+  if((v = val('addRecName-' + trackId)) !== undefined) draft.text = v;
+  if((v = val('addRecMeta-' + trackId)) !== undefined) draft.meta = v;
+  if((v = val('addRecUrl-' + trackId)) !== undefined) draft.recipeUrl = v;
+  if((v = val('addRecPaste-' + trackId)) !== undefined) draft.paste = v;
+  draft.ingredients.forEach(function(ing, i){
+    var nv;
+    if((nv = val('addRecIngName-' + trackId + '-' + i)) !== undefined) ing.name = nv;
+    if((nv = val('addRecIngQty-' + trackId + '-' + i)) !== undefined) ing.qty = nv;
+    if((nv = val('addRecIngStatus-' + trackId + '-' + i)) !== undefined) ing.status = nv;
+    if((nv = val('addRecIngNote-' + trackId + '-' + i)) !== undefined) ing.note = nv;
+  });
+  draft.steps.forEach(function(s, i){
+    var sv = val('addRecStep-' + trackId + '-' + i);
+    if(sv !== undefined) draft.steps[i] = sv;
+  });
+}
+function setAddRecipeSlot(trackId, slot){
+  syncAddRecipeFromDom(trackId);
+  _addRecipe[trackId].slot = slot;
+  render();
+}
+function runAddRecipeParse(trackId){
+  syncAddRecipeFromDom(trackId);
+  var draft = _addRecipe[trackId];
+  var parsed = parseRecipePaste(draft.paste);
+  if(!parsed.ingredients.length && !parsed.steps.length){
+    draft.error = 'Couldn\'t find an "Ingredients" and "Instructions" section in that text — check the paste, or add rows by hand below.';
+  } else {
+    draft.ingredients = parsed.ingredients.map(function(i){ return { name: i.name, qty: i.qty, status: '', note: '' }; });
+    draft.steps = parsed.steps.slice();
+    draft.error = '';
+  }
+  render();
+}
+function addAddRecipeIngredientRow(trackId){
+  syncAddRecipeFromDom(trackId);
+  _addRecipe[trackId].ingredients.push({ name: '', qty: '', status: '', note: '' });
+  render();
+}
+function removeAddRecipeIngredientRow(trackId, i){
+  syncAddRecipeFromDom(trackId);
+  _addRecipe[trackId].ingredients.splice(i, 1);
+  render();
+}
+function addAddRecipeStepRow(trackId){
+  syncAddRecipeFromDom(trackId);
+  _addRecipe[trackId].steps.push('');
+  render();
+}
+function removeAddRecipeStepRow(trackId, i){
+  syncAddRecipeFromDom(trackId);
+  _addRecipe[trackId].steps.splice(i, 1);
+  render();
+}
+var ADD_RECIPE_STATUS_ORDER = ["", "on_hand", "confirmed_purchase", "need_to_buy", "on_list"];
+function renderAddRecipeSection(id){
+  var draft = _addRecipe[id];
+  if(!draft){
+    return '<button class="chip-btn add-recipe-btn" type="button" onclick="openAddRecipe(\'' + id + '\')">+ Add recipe</button>';
+  }
+  var slots = SLOT_KEYS[id];
+  var slotPicker = slots.length > 1 ? (
+    '<select class="add-recipe-input add-recipe-slot" onchange="setAddRecipeSlot(\'' + id + '\', this.value)">' +
+      slots.map(function(s){ return '<option value="' + s + '"' + (draft.slot === s ? ' selected' : '') + '>' + esc(s.charAt(0).toUpperCase() + s.slice(1)) + '</option>'; }).join('') +
+    '</select>'
+  ) : '';
+  var ingRows = draft.ingredients.map(function(ing, i){
+    return '<div class="add-recipe-ing-row">' +
+      '<div class="add-recipe-ing-row-main">' +
+        '<input type="text" class="add-recipe-input" placeholder="Ingredient" id="addRecIngName-' + id + '-' + i + '" value="' + esc(ing.name) + '">' +
+        '<input type="text" class="add-recipe-input qty" placeholder="Qty" id="addRecIngQty-' + id + '-' + i + '" value="' + esc(ing.qty) + '">' +
+        '<select class="add-recipe-input status" id="addRecIngStatus-' + id + '-' + i + '">' +
+          ADD_RECIPE_STATUS_ORDER.map(function(s){ return '<option value="' + s + '"' + (ing.status === s ? ' selected' : '') + '>' + esc(INGREDIENT_STATUS_LABEL[s]) + '</option>'; }).join('') +
+        '</select>' +
+        '<button class="step-btn" type="button" onclick="removeAddRecipeIngredientRow(\'' + id + '\',' + i + ')" aria-label="Remove ingredient">&times;</button>' +
+      '</div>' +
+      '<input type="text" class="add-recipe-input note" placeholder="Note (optional)" id="addRecIngNote-' + id + '-' + i + '" value="' + esc(ing.note) + '">' +
+    '</div>';
+  }).join('');
+  var stepRows = draft.steps.map(function(s, i){
+    return '<div class="add-recipe-step-row">' +
+      '<input type="text" class="add-recipe-input" placeholder="Step" id="addRecStep-' + id + '-' + i + '" value="' + esc(s) + '">' +
+      '<button class="step-btn" type="button" onclick="removeAddRecipeStepRow(\'' + id + '\',' + i + ')" aria-label="Remove step">&times;</button>' +
+    '</div>';
+  }).join('');
+  return '<div class="add-recipe-form">' +
+    '<div class="add-recipe-head"><div class="pool-label" style="margin:0;">Add recipe</div>' + slotPicker + '</div>' +
+    '<input type="text" class="add-recipe-input" placeholder="Dish name" id="addRecName-' + id + '" value="' + esc(draft.text) + '">' +
+    '<input type="text" class="add-recipe-input" placeholder="Short note (optional)" id="addRecMeta-' + id + '" value="' + esc(draft.meta) + '">' +
+    '<input type="text" class="add-recipe-input" placeholder="Recipe URL (optional)" id="addRecUrl-' + id + '" value="' + esc(draft.recipeUrl) + '">' +
+    '<textarea class="note-area add-recipe-paste" id="addRecPaste-' + id + '" placeholder="Paste the ingredients and instructions straight off the recipe site, then tap Parse — or skip this and add rows by hand below.">' + esc(draft.paste) + '</textarea>' +
+    '<button class="chip-btn" type="button" onclick="runAddRecipeParse(\'' + id + '\')">Parse pasted text</button>' +
+    (draft.error ? '<div class="add-recipe-error">' + esc(draft.error) + '</div>' : '') +
+    '<div class="pool-label" style="margin-top:10px;">Ingredients</div>' +
+    ingRows +
+    '<button class="chip-btn" type="button" onclick="addAddRecipeIngredientRow(\'' + id + '\')">+ Add ingredient</button>' +
+    '<div class="pool-label" style="margin-top:10px;">Steps</div>' +
+    stepRows +
+    '<button class="chip-btn" type="button" onclick="addAddRecipeStepRow(\'' + id + '\')">+ Add step</button>' +
+    '<div class="add-recipe-actions">' +
+      '<button class="chip-btn approve" type="button" onclick="saveAddRecipe(\'' + id + '\')">Save recipe</button>' +
+      '<button class="chip-btn" type="button" onclick="closeAddRecipe(\'' + id + '\')">Cancel</button>' +
+    '</div>' +
+  '</div>';
+}
+
 function renderTrackCard(id){
   var t = STATE.tracks[id];
   var expanded = !!_expanded[id];
@@ -2150,6 +2393,7 @@ function renderTrackCard(id){
       '</button>' +
       (expanded ? '<div class="track-rows">'+rowsHtml+'</div>' : '')
     ) : '')) +
+    renderAddRecipeSection(id) +
     '<div class="track-detail">'+esc(t.detail)+'</div>' +
     '<div class="track-actions">' +
       '<button class="chip-btn approve'+(t.status==="approved"?" on":"")+'" onclick="setTrackStatus(\''+id+'\',\'approved\')">Approve</button>' +
@@ -2265,6 +2509,35 @@ function stepWeeks(id, delta){
   persist();
 }
 
+// Creates a brand-new candidate from the "+ Add recipe" draft (see ADD
+// RECIPE section above) — status "proposed", same approval gate as any
+// pipeline-pushed candidate (Chris's explicit call, 2026-12-23: he's fine
+// reviewing every one of these, not having them auto-trusted).
+function saveAddRecipe(trackId){
+  var draft = _addRecipe[trackId];
+  if(!draft) return;
+  syncAddRecipeFromDom(trackId);
+  var text = (draft.text || '').trim();
+  if(!text){
+    draft.error = 'Give the dish a name before saving.';
+    render();
+    return;
+  }
+  var ingredients = draft.ingredients
+    .map(function(i){ return { name: (i.name || '').trim(), qty: (i.qty || '').trim(), status: i.status || '', note: (i.note || '').trim() }; })
+    .filter(function(i){ return i.name; });
+  var steps = draft.steps.map(function(s){ return (s || '').trim(); }).filter(Boolean);
+  var cand = normalizeCandidate({
+    id: uid('cand'), text: text, meta: (draft.meta || '').trim(), recipeUrl: (draft.recipeUrl || '').trim(),
+    steps: steps, ingredients: ingredients, status: 'proposed'
+  });
+  var slot = draft.slot;
+  STATE.tracks[trackId].candidates[slot] = STATE.tracks[trackId].candidates[slot] || [];
+  STATE.tracks[trackId].candidates[slot].push(cand);
+  delete _addRecipe[trackId];
+  persist();
+}
+
 function manualSave(){
   persist();
   var note = document.getElementById('savedNote');
@@ -2289,6 +2562,7 @@ function setImportStatus(msg, ok){
 function importWeek(){
   _picked = null; // whatever was held may no longer exist once new track data lands
   _pickedIngredient = null;
+  _addRecipe = {};
   var raw = document.getElementById('importBox').value.trim();
   if(!raw){ setImportStatus('Paste a week\'s JSON first.', false); return; }
   var data;
@@ -2449,6 +2723,7 @@ function copyWantListText(){
 function resetWeek(keepInputs){
   _picked = null; // whatever was held doesn't survive a reset
   _pickedIngredient = null;
+  _addRecipe = {};
   var verb = keepInputs ? 'Clear the tracks (keeping the pantry and want-list data) and start fresh?' : 'Clear everything, including the pantry and want-list data, and start fresh?';
   if(!confirm(verb)) return;
   var snapshot = {
