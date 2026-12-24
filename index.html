@@ -342,6 +342,40 @@
     border-radius:6px; overflow-wrap:break-word; word-break:break-word;
   }
   .ingredient-chips-col .ingredient-source-detail{width:100%; box-sizing:border-box;}
+  /* Bulk ingredient status editing (added 2026-12-23) — see the BULK
+     INGREDIENT STATUS EDITING comment in the JS. */
+  .ingredient-chip.selected{box-shadow:0 0 0 2px var(--warn) inset; font-weight:700;}
+  .ingredient-select-check{font-weight:700; color:var(--warn);}
+  .ingredient-select-bar{
+    position:fixed; left:12px; right:12px; bottom:12px; z-index:40; margin:0 auto; max-width:640px;
+    background:var(--paper); border:1px solid var(--line); border-radius:12px;
+    padding:10px 12px; box-shadow:0 4px 14px rgba(0,0,0,.15);
+    display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+  }
+  .ingredient-select-count{font-size:12.5px; font-weight:700; color:var(--ink); flex:1 1 auto;}
+  .ingredient-select-actions{display:flex; gap:6px; flex-wrap:wrap;}
+  .ingredient-select-actions .chip-btn{flex:0 0 auto; padding:6px 10px; font-size:11.5px;}
+  .ingredient-move-btn.on_hand{border:1px solid var(--approved-fg); color:var(--approved-fg);}
+  .ingredient-move-btn.confirmed_purchase{border:1px solid var(--purchased-fg); color:var(--purchased-fg);}
+  .ingredient-move-btn.need_to_buy{border:1px solid var(--needs-fg); color:var(--needs-fg);}
+  .ingredient-move-btn.on_list{border:1px solid var(--proposed-fg); color:var(--proposed-fg);}
+  .ingredient-bulk-overlay{
+    position:fixed; inset:0; z-index:100; background:rgba(31,36,32,.55);
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .ingredient-bulk-card{
+    background:var(--paper); border-radius:12px; padding:18px 16px; max-width:480px; width:100%;
+    max-height:80vh; display:flex; flex-direction:column; box-shadow:0 10px 30px rgba(0,0,0,.3);
+  }
+  .ingredient-bulk-head{font-size:14px; font-weight:700; margin-bottom:10px; line-height:1.4;}
+  .ingredient-bulk-list{overflow-y:auto; flex:1 1 auto; margin:-2px 0 12px;}
+  .ingredient-bulk-group{padding:8px 0; border-top:1px solid var(--line);}
+  .ingredient-bulk-group:first-child{border-top:none;}
+  .ingredient-bulk-group-name{font-size:12.5px; font-weight:700; margin-bottom:4px;}
+  .ingredient-bulk-from{font-size:10.5px; color:var(--muted2);}
+  .ingredient-bulk-actions{display:flex; gap:8px;}
+  .ingredient-bulk-actions .chip-btn{flex:1 1 0;}
+  .chip-btn.primary{background:var(--accent); color:var(--accent-ink); border:1px solid var(--accent);}
   .add-recipe-btn{margin-top:8px;}
   .add-recipe-form{
     display:flex; flex-direction:column; gap:6px; border:1px solid var(--line); border-radius:10px;
@@ -1150,6 +1184,15 @@ var _picked = null; // {trackId, slot, candidateId} — the card currently "pick
 var _poolDrawerOpen = true; // Day Planner's pool drawer (see render note below) — collapsible, open by default
 var _ingredientsView = "recipes"; // "recipes" | "combined" — see INGREDIENT STATUS VIEW below
 var _pickedIngredient = null; // {status, name} — which Combined list ingredient has its recipe/day source detail open
+// Bulk ingredient status editing (added 2026-12-23) — see INGREDIENT STATUS
+// VIEW below. _ingredientSelectMode is a UI toggle only (survives a remote
+// sync); _ingredientSelection/_ingredientBulkPreview reference specific
+// candidate/ingredient data, so they're cleared any time the underlying
+// tracks could have changed out from under them (goToWeek, importWeek,
+// resetWeek, _applyPayload — same spots _pickedIngredient is cleared).
+var _ingredientSelectMode = false;
+var _ingredientSelection = {}; // map of unitKey(...) -> true
+var _ingredientBulkPreview = null; // {toStatus, instances: [...]} while the confirm panel is open
 // Recipe Picker "+ Add recipe" draft state, keyed by trackId — never synced.
 // Deliberately NOT reset on a remote Firebase write (_applyPayload): unlike
 // _picked/_pickedIngredient, a draft here doesn't reference an existing
@@ -1211,6 +1254,7 @@ function blankFlatForWeek(weekMeta){
 function goToWeek(delta){
   _picked = null; // a held Day Planner card belongs to the week being left — don't carry a stale candidate id into the new one
   _pickedIngredient = null; // ditto for an open Combined-list ingredient's source detail
+  _ingredientSelection = {}; _ingredientBulkPreview = null; // ditto for a pending bulk ingredient-status edit
   _addRecipe = {}; // an in-progress "add recipe" draft belongs to the track/week being left
   syncActiveIntoWeeksTable(); // save what's on screen before leaving it
   var targetMeta = computeAdjacentWeek(STATE.week, delta);
@@ -1969,13 +2013,158 @@ var INGREDIENT_STATUS_LABEL = { on_hand: "on hand", confirmed_purchase: "confirm
 // MODEL comment's v10 note). This only renders what's already on the
 // candidate; an empty/unset status just reads "status unknown" rather than
 // guessing.
-function renderIngredientChips(ingredients){
+// trackId/slot/candId are only passed from the Ingredients page (never from
+// the Day Planner's picked-card detail, which stays read-only) — when
+// present AND bulk-select mode is on, chips become tappable selection
+// targets instead of plain chips. See BULK INGREDIENT STATUS EDITING below.
+function renderIngredientChips(ingredients, trackId, slot, candId){
   if(!ingredients.length) return '';
+  var selectable = _ingredientSelectMode && trackId !== undefined;
   return '<div class="ingredient-chips">' + ingredients.map(function(i){
     var title = (INGREDIENT_STATUS_LABEL[i.status] || i.status) + (i.qty ? ' — '+i.qty : '') + (i.note ? ' — '+i.note : '');
+    if(selectable){
+      var key = unitKey(['r', trackId, slot, candId, i.name]);
+      var sel = !!_ingredientSelection[key];
+      return '<span class="ingredient-chip selectable ' + (i.status||'') + (sel?' selected':'') + '" title="' + esc(title) + '" data-key="' + esc(key) + '" onclick="toggleIngredientSelect(this.dataset.key)">' +
+        (sel ? '<span class="ingredient-select-check">&check;</span> ' : '') + esc(i.name) +
+        (i.qty ? ' <span class="ingredient-qty">('+esc(i.qty)+')</span>' : '') + '</span>';
+    }
     return '<span class="ingredient-chip ' + (i.status||'') + '" title="' + esc(title) + '">' + esc(i.name) +
       (i.qty ? ' <span class="ingredient-qty">('+esc(i.qty)+')</span>' : '') + '</span>';
   }).join('') + '</div>';
+}
+// ============================================================================
+// BULK INGREDIENT STATUS EDITING (added 2026-12-23, Chris's request) — a
+// faster path to the same human-set value the "Edit recipe" form already
+// writes (this still never derives/guesses a status, same rule as
+// renderIngredientChips above — it only moves Chris's own selections). A
+// "unit" is one tappable chip: on the recipe-by-recipe view that's exactly
+// one ingredient on one candidate ('r', trackId, slot, candId, name); on the
+// Combined list, where the same ingredient+status is already merged across
+// every recipe that shares it, selecting that chip means ALL of those
+// instances ('c', status, name) — matching the existing one-tap mass-update
+// pattern already used elsewhere in this app (e.g. track-level approve),
+// and matching how a pantry fact like "we have garlic now" really is single,
+// not per-recipe. resolveIngredientUnit always expands a key back out to
+// the concrete (trackId, slot, candId) instances it covers, read fresh from
+// STATE each time — never a cached snapshot — so the bulk preview panel is
+// never stale even if something else changed STATE first.
+function unitKey(parts){ return parts.join('\u0001'); }
+function resolveIngredientUnit(key){
+  var parts = key.split('\u0001');
+  var out = [];
+  if(parts[0] === 'r'){
+    var trackId = parts[1], slot = parts[2], candId = parts[3], ingName = parts[4];
+    var list = (STATE.tracks[trackId] && STATE.tracks[trackId].candidates[slot]) || [];
+    var cand = list.filter(function(c){ return c.id === candId; })[0];
+    if(!cand) return out;
+    var ing = cand.ingredients.filter(function(i){ return i.name === ingName; })[0];
+    if(!ing) return out;
+    out.push({ trackId: trackId, slot: slot, candId: candId, ingName: ingName, trackLabel: STATE.tracks[trackId].label, recipeLabel: cand.text, day: dayLabelForCandidate(trackId, slot, candId), status: ing.status, qty: ing.qty });
+  } else {
+    var status = parts[1], ingName = parts[2];
+    approvedCandidatesByTrack().forEach(function(tr){
+      tr.items.forEach(function(it){
+        it.candidate.ingredients.forEach(function(ing){
+          if(ing.status === status && ing.name === ingName){
+            out.push({ trackId: tr.id, slot: it.slot, candId: it.candidate.id, ingName: ing.name, trackLabel: tr.label, recipeLabel: it.candidate.text, day: dayLabelForCandidate(tr.id, it.slot, it.candidate.id), status: ing.status, qty: ing.qty });
+          }
+        });
+      });
+    });
+  }
+  return out;
+}
+function setIngredientSelectMode(on){
+  _ingredientSelectMode = on;
+  _ingredientSelection = {};
+  _ingredientBulkPreview = null;
+  render();
+}
+function toggleIngredientSelect(key){
+  if(_ingredientSelection[key]) delete _ingredientSelection[key];
+  else _ingredientSelection[key] = true;
+  render();
+}
+function clearIngredientSelection(){
+  _ingredientSelection = {};
+  render();
+}
+// Opens the "blast radius" review panel for the WHOLE current selection at
+// once (Chris's explicit ask: see every affected recipe together, not one
+// chip's confirmation at a time) — nothing is written until Apply.
+function openIngredientBulkPreview(toStatus){
+  var keys = Object.keys(_ingredientSelection);
+  if(!keys.length) return;
+  var instances = [];
+  keys.forEach(function(k){ instances = instances.concat(resolveIngredientUnit(k)); });
+  if(!instances.length) return;
+  _ingredientBulkPreview = { toStatus: toStatus, instances: instances };
+  render();
+}
+function closeIngredientBulkPreview(){
+  _ingredientBulkPreview = null;
+  render();
+}
+function applyIngredientBulkPreview(){
+  if(!_ingredientBulkPreview) return;
+  var toStatus = _ingredientBulkPreview.toStatus;
+  _ingredientBulkPreview.instances.forEach(function(inst){
+    var list = (STATE.tracks[inst.trackId] && STATE.tracks[inst.trackId].candidates[inst.slot]) || [];
+    var cand = list.filter(function(c){ return c.id === inst.candId; })[0];
+    if(!cand) return;
+    var ing = cand.ingredients.filter(function(i){ return i.name === inst.ingName; })[0];
+    if(!ing) return;
+    ing.status = toStatus;
+  });
+  _ingredientBulkPreview = null;
+  _ingredientSelection = {};
+  persist();
+}
+function renderIngredientSelectBar(){
+  var n = Object.keys(_ingredientSelection).length;
+  if(!n) return '<div class="ingredient-select-bar"><span class="ingredient-select-count">Tap ingredients above to select them — on either view, in any mix.</span></div>';
+  var moveOptions = ["on_hand", "confirmed_purchase", "need_to_buy", "on_list"];
+  return '<div class="ingredient-select-bar">' +
+    '<span class="ingredient-select-count">' + n + ' selected</span>' +
+    '<div class="ingredient-select-actions">' +
+      moveOptions.map(function(s){
+        return '<button class="chip-btn ingredient-move-btn ' + s + '" onclick="openIngredientBulkPreview(\'' + s + '\')">&rarr; ' + esc(INGREDIENT_STATUS_LABEL[s]) + '</button>';
+      }).join('') +
+      '<button class="chip-btn" onclick="clearIngredientSelection()">Clear</button>' +
+    '</div>' +
+  '</div>';
+}
+function renderIngredientBulkPreview(){
+  var p = _ingredientBulkPreview;
+  var byName = {}, order = [], recipeCount = {};
+  p.instances.forEach(function(inst){
+    if(!byName[inst.ingName]){ byName[inst.ingName] = []; order.push(inst.ingName); }
+    byName[inst.ingName].push(inst);
+    recipeCount[inst.trackId + '|' + inst.slot + '|' + inst.candId] = true;
+  });
+  var rows = order.map(function(name){
+    var insts = byName[name];
+    return '<div class="ingredient-bulk-group">' +
+      '<div class="ingredient-bulk-group-name">' + esc(name) + (insts.length>1 ? ' <span class="ingredient-chip-count">&times;'+insts.length+'</span>' : '') + '</div>' +
+      insts.map(function(inst){
+        return '<div class="ingredient-source-row"><span class="ingredient-source-recipe">' + esc(inst.trackLabel) + ' — ' + esc(inst.recipeLabel) + (inst.qty ? ' <span class="ingredient-source-qty">'+esc(inst.qty)+'</span>' : '') + '</span>' +
+          '<span class="ingredient-bulk-from">' + esc(INGREDIENT_STATUS_LABEL[inst.status] || 'status unknown') + ' &rarr; <b>' + esc(INGREDIENT_STATUS_LABEL[p.toStatus]) + '</b></span></div>';
+      }).join('') +
+    '</div>';
+  }).join('');
+  var recipeN = Object.keys(recipeCount).length;
+  return '<div class="ingredient-bulk-overlay">' +
+    '<div class="ingredient-bulk-card">' +
+      '<div class="ingredient-bulk-head">Move ' + order.length + ' ingredient' + (order.length===1?'':'s') +
+        ' (' + p.instances.length + ' recipe entr' + (p.instances.length===1?'y':'ies') + ' across ' + recipeN + ' recipe' + (recipeN===1?'':'s') + ') to <b>' + esc(INGREDIENT_STATUS_LABEL[p.toStatus]) + '</b>?</div>' +
+      '<div class="ingredient-bulk-list">' + rows + '</div>' +
+      '<div class="ingredient-bulk-actions">' +
+        '<button class="chip-btn" onclick="closeIngredientBulkPreview()">Cancel</button>' +
+        '<button class="chip-btn primary" onclick="applyIngredientBulkPreview()">Apply to all</button>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
 }
 // ============================================================================
 // INGREDIENT STATUS VIEW (added 2026-12-22) — pulled out of Recipe Picker's
@@ -2018,7 +2207,7 @@ function renderIngredientsRecipes(){
       return '<div class="candidate-card">' +
         '<div class="candidate-card-head"><div class="card-text">'+slotLabel+esc(c.text)+(c.meta?' <span class="card-meta">'+esc(c.meta)+'</span>':'')+'</div></div>' +
         (c.recipeUrl ? '<a class="picked-detail-link" href="'+esc(c.recipeUrl)+'" target="_blank" rel="noopener">View recipe &rarr;</a>' : '<div class="pool-empty" style="margin-top:4px;">No recipe link yet.</div>') +
-        (c.ingredients.length ? renderIngredientChips(c.ingredients) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
+        (c.ingredients.length ? renderIngredientChips(c.ingredients, tr.id, it.slot, c.id) : '<div class="pool-empty" style="margin-top:4px;">No ingredient data yet.</div>') +
         (c.steps && c.steps.length ? '<ol class="picked-detail-steps">' + c.steps.map(function(s){ return '<li>'+esc(s)+'</li>'; }).join('') + '</ol>' : '<div class="pool-empty" style="margin-top:4px;">No step-by-step yet.</div>') +
       '</div>';
     }).join('');
@@ -2115,14 +2304,24 @@ function renderIngredientsCombined(){
     return '<div class="ingredients-column"><div class="pool-label">'+esc(INGREDIENT_STATUS_LABEL[k])+' ('+names.length+')</div>' +
       '<div class="ingredient-chips-col">' + names.map(function(n){
         var rows = buckets[k][n];
-        var open = !!(_pickedIngredient && _pickedIngredient.status === k && _pickedIngredient.name === n);
         // Total quantity (v15) — sum of whatever qty each source recipe set,
         // same-unit amounts added together, anything else listed as-is (see
         // sumQuantities()). Blank when no source set a qty at all.
         var qtyTotal = sumQuantities(rows.map(function(r){ return r.qty; }).filter(Boolean));
-        var chip = '<span class="ingredient-chip '+k+(open?' on':'')+'" data-ing="'+esc(n)+'" onclick="toggleIngredientDetail(\''+k+'\', this.dataset.ing)">'+esc(n)+
-          (rows.length>1?' <span class="ingredient-chip-count">&times;'+rows.length+'</span>':'')+
-          (qtyTotal?' <span class="ingredient-chip-qty">'+esc(qtyTotal)+'</span>':'')+'</span>';
+        var countBadge = (rows.length>1?' <span class="ingredient-chip-count">&times;'+rows.length+'</span>':'');
+        var qtyBadge = (qtyTotal?' <span class="ingredient-chip-qty">'+esc(qtyTotal)+'</span>':'');
+        if(_ingredientSelectMode){
+          // Selecting this chip selects every instance merged into it (see
+          // the BULK INGREDIENT STATUS EDITING comment above) — the detail
+          // panel is skipped while in select mode since the bulk preview
+          // panel already shows the same per-recipe breakdown before Apply.
+          var selKey = unitKey(['c', k, n]);
+          var sel = !!_ingredientSelection[selKey];
+          return '<span class="ingredient-chip selectable '+k+(sel?' selected':'')+'" data-key="'+esc(selKey)+'" onclick="toggleIngredientSelect(this.dataset.key)">' +
+            (sel ? '<span class="ingredient-select-check">&check;</span> ' : '') + esc(n) + countBadge + qtyBadge + '</span>';
+        }
+        var open = !!(_pickedIngredient && _pickedIngredient.status === k && _pickedIngredient.name === n);
+        var chip = '<span class="ingredient-chip '+k+(open?' on':'')+'" data-ing="'+esc(n)+'" onclick="toggleIngredientDetail(\''+k+'\', this.dataset.ing)">'+esc(n)+countBadge+qtyBadge+'</span>';
         var detail = open ? '<div class="ingredient-source-detail">' + rows.map(function(r){
           return '<div class="ingredient-source-row"><span class="ingredient-source-recipe">'+esc(r.trackLabel)+' — '+esc(r.text)+(r.qty?' <span class="ingredient-source-qty">'+esc(r.qty)+'</span>':'')+'</span>' +
             '<span class="candidate-day-badge'+(r.day==="Unplaced"?' unplaced':'')+'">'+esc(r.day)+'</span></div>';
@@ -2135,9 +2334,18 @@ function renderIngredientsView(){
   var segs = [["recipes","Recipe by recipe"],["combined","Combined list"]];
   var segHtml = '<div class="planner-segs">' + segs.map(function(s){
     return '<button class="seg-btn'+(_ingredientsView===s[0]?' on':'')+'" onclick="setIngredientsView(\''+s[0]+'\')">'+esc(s[1])+'</button>';
-  }).join('') + '</div>';
-  var hint = '<div class="planner-hint">Status is set upstream by whichever session researched each recipe — only approved recipes are shown here.</div>';
-  return segHtml + hint + (_ingredientsView === "combined" ? renderIngredientsCombined() : renderIngredientsRecipes());
+  }).join('') +
+    '<button class="seg-btn'+(_ingredientSelectMode?' on':'')+'" onclick="setIngredientSelectMode('+(!_ingredientSelectMode)+')">'+(_ingredientSelectMode?'Done selecting':'Select ingredients')+'</button>' +
+  '</div>';
+  var hint = _ingredientSelectMode
+    ? '<div class="planner-hint">Tap ingredients to select them — works the same way on either view, and selections carry over if you switch views. Then move them all to a new status at once.</div>'
+    : '<div class="planner-hint">Status is set upstream by whichever session researched each recipe — only approved recipes are shown here.</div>';
+  var body = (_ingredientsView === "combined" ? renderIngredientsCombined() : renderIngredientsRecipes());
+  // Extra bottom room so the fixed select bar doesn't cover the last chips.
+  var spacer = _ingredientSelectMode ? '<div style="height:60px;"></div>' : '';
+  var bar = _ingredientSelectMode ? renderIngredientSelectBar() : '';
+  var preview = _ingredientBulkPreview ? renderIngredientBulkPreview() : '';
+  return segHtml + hint + body + spacer + bar + preview;
 }
 function setIngredientsView(v){ _ingredientsView = v; render(); }
 
@@ -2665,6 +2873,7 @@ function setImportStatus(msg, ok){
 function importWeek(){
   _picked = null; // whatever was held may no longer exist once new track data lands
   _pickedIngredient = null;
+  _ingredientSelection = {}; _ingredientBulkPreview = null;
   _addRecipe = {};
   var raw = document.getElementById('importBox').value.trim();
   if(!raw){ setImportStatus('Paste a week\'s JSON first.', false); return; }
@@ -2826,6 +3035,7 @@ function copyWantListText(){
 function resetWeek(keepInputs){
   _picked = null; // whatever was held doesn't survive a reset
   _pickedIngredient = null;
+  _ingredientSelection = {}; _ingredientBulkPreview = null;
   _addRecipe = {};
   var verb = keepInputs ? 'Clear the tracks (keeping the pantry and want-list data) and start fresh?' : 'Clear everything, including the pantry and want-list data, and start fresh?';
   if(!confirm(verb)) return;
@@ -2977,6 +3187,7 @@ var FB = (function(){
     if(!result) return;
     _picked = null; // a remote write can replace/renumber candidates out from under a local pick-up in progress
     _pickedIngredient = null;
+    _ingredientSelection = {}; _ingredientBulkPreview = null;
     var incoming = normalizeState(result);
     var incomingId = incoming.currentWeekId;
     var localWeeks = STATE.weeks || {};
